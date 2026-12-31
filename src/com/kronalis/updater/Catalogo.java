@@ -36,6 +36,8 @@ final class Catalogo {
 	String titulo = "Mods do Kronalis", subtitulo = "Tudo opcional. Marque o que quiser e jogue.", logo = "", cor = "#b9a8ff",
 			canto = "Minecraft 1.21.4 · Fabric";
 	final List<Mod> mods = new ArrayList<>();
+	/** pacote de textura do servidor, ou null */
+	Mod textura;
 
 	private static final HttpClient HTTP = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
 			.connectTimeout(Duration.ofSeconds(6)).build();
@@ -83,6 +85,7 @@ final class Catalogo {
 		c.logo = str(raiz, "logo", "");
 		c.cor = str(raiz, "cor", c.cor);
 		c.canto = str(raiz, "canto", c.canto);
+		if (raiz.get("textura") instanceof Map<?, ?> t && !str(t, "arquivo", "").isEmpty()) c.textura = mod(t);
 		if (raiz.get("mods") instanceof List<?> l) {
 			for (Object o : l) {
 				Map<?, ?> m = (Map<?, ?>) o;
@@ -190,25 +193,30 @@ final class Catalogo {
 		if (!nome.matches("[A-Za-z0-9._+-]+\\.jar")) throw new IOException("Nome de arquivo invalido: " + nome);
 		Path temp = pastaMods.resolve(nome + ".baixando");
 		try {
-			MessageDigest sha = MessageDigest.getInstance("SHA-256");
-			try (InputStream in = pegar(mod.arquivo(), HttpResponse.BodyHandlers.ofInputStream());
-					var out = Files.newOutputStream(temp)) {
-				byte[] buf = new byte[65536];
-				long total = 0;
-				for (int n; (n = in.read(buf)) > 0;) {
-					out.write(buf, 0, n);
-					sha.update(buf, 0, n);
-					total += n;
-					progresso.accept((int) (total / 1024));
-				}
-			}
-			String feito = HexFormat.of().formatHex(sha.digest());
-			if (!mod.sha256().isEmpty() && !feito.equalsIgnoreCase(mod.sha256()))
-				throw new IOException("O arquivo baixado de " + mod.nome() + " veio diferente do esperado.");
+			receber(mod, temp, progresso);
 			for (Instalado velho : instalados(pastaMods, mod.id())) Files.delete(velho.jar());
 			Files.move(temp, pastaMods.resolve(nome), StandardCopyOption.REPLACE_EXISTING);
 		} finally {
 			Files.deleteIfExists(temp);
 		}
+	}
+
+	/** Baixa para um arquivo temporario e confere o conteudo. */
+	static void receber(Mod mod, Path temp, IntConsumer progresso) throws Exception {
+		MessageDigest sha = MessageDigest.getInstance("SHA-256");
+		try (InputStream in = pegar(mod.arquivo(), HttpResponse.BodyHandlers.ofInputStream());
+				var out = Files.newOutputStream(temp)) {
+			byte[] buf = new byte[65536];
+			long total = 0;
+			for (int n; (n = in.read(buf)) > 0;) {
+				out.write(buf, 0, n);
+				sha.update(buf, 0, n);
+				total += n;
+				progresso.accept((int) (total / 1024));
+			}
+		}
+		String feito = HexFormat.of().formatHex(sha.digest());
+		if (!mod.sha256().isEmpty() && !feito.equalsIgnoreCase(mod.sha256()))
+			throw new IOException("O arquivo baixado de " + mod.nome() + " veio diferente do esperado.");
 	}
 }

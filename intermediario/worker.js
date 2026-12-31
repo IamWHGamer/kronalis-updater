@@ -35,6 +35,8 @@ const MODS = [
   { repo: 'kronalis-armas', id: 'kronalis_armas', nome: 'Kronalis Armas', categoria: 'Armas',
     descricao: 'Armas 3D com mira, recarga e silenciador.', mostrar: true, filtro: '-mod' },
 ];
+// Pacote de textura: o zip anexado na ultima release desse repositorio.
+const TEXTURA = { repo: 'kronalis-textura', nome: 'Textura do Kronalis', descricao: 'Pacote de textura do servidor.', mostrar: true };
 // Para marcar um mod como obrigatorio (so muda a etiqueta): obrigatorio: true
 
 const API = 'https://api.github.com';
@@ -70,6 +72,12 @@ function escolherJar(release, mod) {
 
 function jarDaDependencia(release, dep) {
   return release.assets.find(a => /^[A-Za-z0-9._+-]+\.jar$/.test(a.name) && a.name.startsWith(dep.jar));
+}
+
+function escolherZip(release) {
+  const zip = release.assets.find(a => /^[A-Za-z0-9._+-]+\.zip$/.test(a.name));
+  if (!zip) throw new Error('a release nao tem um zip anexado');
+  return zip;
 }
 
 const versaoDe = texto => (texto.match(/\d+(\.\d+)*([-+][\w.]+)?/) || [texto])[0];
@@ -116,15 +124,38 @@ async function montarLista(env, origem) {
       situacao[i] = `${mod.repo}: ${e.message}`;
     }
   }));
-  return { lista: { ...JANELA, mods: mods.filter(Boolean) }, situacao: situacao.filter(Boolean) };
+  let textura;
+  if (TEXTURA.mostrar) {
+    try {
+      const release = await ultimaRelease(env, TEXTURA.repo);
+      const zip = escolherZip(release);
+      const icone = release.assets.find(a => a.name === 'icone.png');
+      const versao = versaoDe(release.tag_name);
+      textura = {
+        id: 'textura',
+        nome: TEXTURA.nome,
+        descricao: TEXTURA.descricao,
+        versao,
+        tamanho: zip.size,
+        icone: icone ? endereco(origem, TEXTURA, icone) : '',
+        arquivo: endereco(origem, TEXTURA, zip),
+        sha256: sha(zip),
+      };
+      situacao.push(`${TEXTURA.repo}: ok, versao ${versao} (${zip.name})`);
+    } catch (e) {
+      situacao.push(`${TEXTURA.repo}: ${e.message}`);
+    }
+  }
+  return { lista: { ...JANELA, mods: mods.filter(Boolean), textura }, situacao: situacao.filter(Boolean) };
 }
 
 // So entrega arquivos da ultima release de um mod listado.
 async function baixar(env, repo, id) {
-  const mod = MODS.find(m => m.repo === repo && m.mostrar);
+  const textura = TEXTURA.mostrar && repo === TEXTURA.repo;
+  const mod = textura ? TEXTURA : MODS.find(m => m.repo === repo && m.mostrar);
   if (!mod) return new Response('nao encontrado', { status: 404 });
   const release = await ultimaRelease(env, repo);
-  const permitidos = [escolherJar(release, mod), ...(mod.dependencias || []).map(d => jarDaDependencia(release, d)).filter(Boolean),
+  const permitidos = [textura ? escolherZip(release) : escolherJar(release, mod), ...(mod.dependencias || []).map(d => jarDaDependencia(release, d)).filter(Boolean),
     ...release.assets.filter(a => a.name === 'icone.png')];
   const asset = permitidos.find(a => String(a.id) === id);
   if (!asset) return new Response('nao encontrado', { status: 404 });

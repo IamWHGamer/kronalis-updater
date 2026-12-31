@@ -65,7 +65,7 @@ public final class Janela {
 			APAGADO = new Color(0x948ab8), AVISO = new Color(0xf2a0d8), BOM = new Color(0x9fe8b4);
 	private static final Color[] LADRILHOS = { new Color(0x6d45d6), new Color(0x9b3fb8), new Color(0x4b4fc4),
 			new Color(0x7a3a9e) };
-	static final int LARGURA = 1180, ALTURA = 720;
+	static final int LARGURA = 1180, ALTURA = 840;
 	/** Codigos de saida: fechar e instalar (botao de jogar); fechar e instalar (fechou no x). */
 	static final int REINICIAR = 10, INSTALAR = 12;
 	/** Codigo de saida: a pessoa fechou a janela, entao o jogo nao deve abrir. */
@@ -88,6 +88,7 @@ public final class Janela {
 	private final Set<String> ocupados = new LinkedHashSet<>();
 	private final ExecutorService fila = Executors.newSingleThreadExecutor();
 	private final JPanel grade = new JPanel(new GridBagLayout());
+	private final JPanel faixa = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0));
 	private final JLabel titulo = rotulo("", TITULO, 26, TEXTO), subtitulo = rotulo("", NORMAL, 14, FRACO),
 			resumo = rotulo("", NORMAL, 13, FRACO), pronto = rotulo("", FORTE, 13, BOM);
 	private final JScrollPane rolagem;
@@ -113,7 +114,7 @@ public final class Janela {
 			System.err.println("[Kronalis Updater] sem a lista agora: " + e);
 			return; // sem internet, o jogo abre normalmente
 		}
-		if (cat.mods.isEmpty()) return;
+		if (cat.mods.isEmpty() && cat.textura == null) return;
 		CountDownLatch fim = new CountDownLatch(1);
 		Janela[] aberta = new Janela[1];
 		SwingUtilities.invokeAndWait(() -> {
@@ -238,6 +239,8 @@ public final class Janela {
 		JPanel cima = new JPanel(new BorderLayout());
 		cima.setBackground(FUNDO);
 		cima.add(grade, BorderLayout.WEST);
+		faixa.setOpaque(false);
+		cima.add(faixa, BorderLayout.SOUTH);
 		JPanel alto = new JPanel(new BorderLayout());
 		alto.setBackground(FUNDO);
 		alto.add(cima, BorderLayout.NORTH);
@@ -366,6 +369,15 @@ public final class Janela {
 				System.err.println("[Kronalis Updater] " + m.nome() + ": " + e);
 			}
 		}
+		faixa.removeAll();
+		Catalogo.Mod t = cat.textura;
+		if (!deps && t != null && (filtro.isEmpty() || (t.nome() + " textura " + t.descricao()).toLowerCase().contains(filtro))) {
+			try {
+				faixa.add(faixaDaTextura(t));
+			} catch (IOException e) {
+				System.err.println("[Kronalis Updater] textura: " + e);
+			}
+		}
 		titulo.setText(deps ? "Depend\u00eancias" : cat.titulo);
 		subtitulo.setText(deps ? "Instaladas junto com o mod que precisa delas \u2022 " + n + " em exibi\u00e7\u00e3o"
 				: cat.subtitulo + " \u2022 " + n + " em exibi\u00e7\u00e3o");
@@ -373,6 +385,94 @@ public final class Janela {
 		raiz.revalidate();
 		raiz.repaint();
 		SwingUtilities.invokeLater(() -> rolagem.getVerticalScrollBar().setValue(posicao));
+	}
+
+	/** Cartao deitado do pacote de textura, embaixo dos mods. */
+	private JPanel faixaDaTextura(Catalogo.Mod t) throws IOException {
+		Path jogo = mods.toAbsolutePath().getParent();
+		Estado estado = Textura.estado(jogo, t);
+		boolean desligada = estado == Estado.EM_DIA && !Textura.ativa(jogo);
+		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
+		c.setLayout(new BoxLayout(c, BoxLayout.X_AXIS));
+		c.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+		fixar(c, 904, 92); // a mesma largura dos quatro cartoes
+		BufferedImage icone = icones.computeIfAbsent("textura", id -> {
+			BufferedImage i = imagem(t.icone());
+			return i == null ? null : redondo(i, 56);
+		});
+		c.add(new JLabel(new ImageIcon(icone != null ? icone : ampliar(letras(t.nome(), LADRILHOS[1])))));
+		c.add(Box.createHorizontalStrut(16));
+		JPanel meio = coluna();
+		por(meio, rotulo(t.nome(), TITULO, 16, TEXTO));
+		meio.add(Box.createVerticalStrut(4));
+		por(meio, rotulo(t.descricao(), NORMAL, 13, FRACO));
+		meio.add(Box.createVerticalStrut(4));
+		String situacao = desligada ? "Baixada, mas desligada no jogo"
+				: estado == Estado.EM_DIA ? "Vers\u00e3o " + t.versao() + " em uso"
+				: estado == Estado.FALTA ? "N\u00e3o instalada \u2022 v" + t.versao() + " \u2022 " + tamanho(t.tamanho())
+				: "Atualiza\u00e7\u00e3o: v" + t.versao() + " \u2022 " + tamanho(t.tamanho());
+		por(meio, rotulo(situacao, FORTE, 12, estado == Estado.EM_DIA && !desligada ? BOM : estado == Estado.FALTA ? TEXTO : AVISO));
+		c.add(meio);
+		c.add(Box.createHorizontalGlue());
+		JButton b;
+		if (ocupados.contains("textura")) {
+			b = botao("Baixando...", Estilo.APAGADO, 13, 182, 40);
+			andamentos.put("textura", b);
+		} else if (desligada) {
+			b = botao("ATIVAR", Estilo.CLARO, 14, 182, 40);
+			b.addActionListener(e -> {
+				try {
+					Textura.ativar(jogo);
+				} catch (IOException | RuntimeException erro) {
+					aviso("N\u00e3o deu para ativar a textura", erro.getMessage());
+				}
+				mostrar(naDeps);
+			});
+		} else if (estado == Estado.EM_DIA) {
+			b = botao("\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
+		} else {
+			b = botao(estado == Estado.FALTA ? "BAIXAR" : "ATUALIZAR", estado == Estado.FALTA ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
+			b.addActionListener(e -> instalarTextura(t));
+		}
+		c.add(b);
+		return c;
+	}
+
+	private void instalarTextura(Catalogo.Mod t) {
+		if (!ocupados.add("textura")) return;
+		mostrar(naDeps);
+		Path jogo = mods.toAbsolutePath().getParent();
+		fila.submit(() -> {
+			String erro = null;
+			try {
+				Path zip = Textura.caminho(jogo), temp = zip.resolveSibling(Textura.ARQUIVO + ".baixando");
+				java.nio.file.Files.createDirectories(zip.getParent());
+				try {
+					Catalogo.receber(t, temp, kb -> SwingUtilities.invokeLater(() -> {
+						resumo.setText("Baixando " + t.nome() + ": " + tamanho(kb * 1024L)
+								+ (t.tamanho() > 0 ? " de " + tamanho(t.tamanho()) : ""));
+						JButton b = andamentos.get("textura");
+						if (b != null && t.tamanho() > 0) b.setText(Math.min(100, kb * 102400L / t.tamanho()) + "%");
+					}));
+					java.nio.file.Files.move(temp, zip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				} finally {
+					java.nio.file.Files.deleteIfExists(temp);
+				}
+				Textura.ativar(jogo);
+			} catch (Exception e) {
+				erro = e.getMessage();
+			}
+			String falha = erro;
+			SwingUtilities.invokeLater(() -> {
+				ocupados.remove("textura");
+				andamentos.remove("textura");
+				mostrar(naDeps);
+				if (falha != null) {
+					rodarDepois = false;
+					aviso("N\u00e3o deu para instalar " + t.nome(), falha);
+				}
+			});
+		});
 	}
 
 	/** Estado do mod contando as dependencias: falta alguma, o cartao nao fica em dia. */
