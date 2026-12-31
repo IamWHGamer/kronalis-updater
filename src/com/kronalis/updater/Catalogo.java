@@ -12,6 +12,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
 import java.util.zip.ZipFile;
 
@@ -108,22 +110,40 @@ final class Catalogo {
 		return ler(new String(bytes(url), StandardCharsets.UTF_8));
 	}
 
+	/** O que ja foi lido de cada jar. Vale enquanto tamanho e data nao mudarem. */
+	private static final Map<String, String[]> LIDOS = new ConcurrentHashMap<>();
+	private static final Map<String, String> RESUMOS = new ConcurrentHashMap<>();
+
+	private static String chave(Path jar) throws IOException {
+		BasicFileAttributes a = Files.readAttributes(jar, BasicFileAttributes.class);
+		return jar.toAbsolutePath() + "|" + a.size() + "|" + a.lastModifiedTime().toMillis();
+	}
+
+	/** {id, versao} do fabric.mod.json; vazio para jar que nao e mod ou esta quebrado. */
+	private static String[] ler(Path jar, String chave) {
+		return LIDOS.computeIfAbsent(chave, k -> {
+			try (ZipFile z = new ZipFile(jar.toFile())) {
+				var e = z.getEntry("fabric.mod.json");
+				if (e == null) return new String[0];
+				try (InputStream in = z.getInputStream(e)) {
+					Map<?, ?> m = (Map<?, ?>) Json.ler(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+					return new String[] { str(m, "id", ""), str(m, "version", "?") };
+				}
+			} catch (IOException | RuntimeException ignorado) {
+				// jar quebrado de outro mod nao pode derrubar a tela
+				return new String[0];
+			}
+		});
+	}
+
 	/** Procura na pasta mods o jar com esse id no fabric.mod.json. */
 	static List<Instalado> instalados(Path mods, String id) throws IOException {
 		List<Instalado> achados = new ArrayList<>();
 		if (!Files.isDirectory(mods)) return achados;
 		try (DirectoryStream<Path> jars = Files.newDirectoryStream(mods, "*.jar")) {
 			for (Path jar : jars) {
-				try (ZipFile z = new ZipFile(jar.toFile())) {
-					var e = z.getEntry("fabric.mod.json");
-					if (e == null) continue;
-					try (InputStream in = z.getInputStream(e)) {
-						Map<?, ?> m = (Map<?, ?>) Json.ler(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-						if (id.equals(m.get("id"))) achados.add(new Instalado(str(m, "version", "?"), jar));
-					}
-				} catch (IOException | RuntimeException ignorado) {
-					// jar quebrado de outro mod nao pode derrubar a tela
-				}
+				String[] info = ler(jar, chave(jar));
+				if (info.length == 2 && id.equals(info[0])) achados.add(new Instalado(info[1], jar));
 			}
 		}
 		return achados;
@@ -131,11 +151,19 @@ final class Catalogo {
 
 	static boolean mesmoArquivo(Path jar, String sha256) {
 		if (sha256.isEmpty()) return false;
-		try (InputStream in = Files.newInputStream(jar)) {
-			MessageDigest sha = MessageDigest.getInstance("SHA-256");
-			byte[] buf = new byte[65536];
-			for (int n; (n = in.read(buf)) > 0;) sha.update(buf, 0, n);
-			return HexFormat.of().formatHex(sha.digest()).equalsIgnoreCase(sha256);
+		try {
+			String chave = chave(jar);
+			String feito = RESUMOS.get(chave);
+			if (feito == null) {
+				try (InputStream in = Files.newInputStream(jar)) {
+					MessageDigest sha = MessageDigest.getInstance("SHA-256");
+					byte[] buf = new byte[65536];
+					for (int n; (n = in.read(buf)) > 0;) sha.update(buf, 0, n);
+					feito = HexFormat.of().formatHex(sha.digest());
+				}
+				RESUMOS.put(chave, feito);
+			}
+			return feito.equalsIgnoreCase(sha256);
 		} catch (IOException | java.security.NoSuchAlgorithmException e) {
 			return false;
 		}

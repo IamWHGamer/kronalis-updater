@@ -6,6 +6,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipFile;
@@ -19,18 +20,18 @@ public final class Aplicar {
 
 	public static void main(String[] args) {
 		Path jogo = Path.of(args[0]);
-		String erro = null;
 		try {
 			var processo = ProcessHandle.of(Long.parseLong(args[1]));
 			if (processo.isPresent()) processo.get().onExit().get(60, TimeUnit.SECONDS);
 			aplicar(Janela.pendentes(jogo), jogo.resolve("mods"));
 		} catch (Exception e) {
-			erro = e.toString();
+			aviso("Não deu para instalar:\n" + e, JOptionPane.ERROR_MESSAGE);
 		}
-		if (java.awt.GraphicsEnvironment.isHeadless()) return;
-		JOptionPane.showMessageDialog(null,
-				erro == null ? "Mods instalados. Abra o jogo de novo." : "Não deu para instalar:\n" + erro,
-				"Kronalis Updater", erro == null ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
+		aviso("Mods instalados. Abra o jogo de novo pelo launcher.", JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	private static void aviso(String texto, int tipo) {
+		if (!java.awt.GraphicsEnvironment.isHeadless()) JOptionPane.showMessageDialog(null, texto, "Kronalis Updater", tipo);
 		System.exit(0);
 	}
 

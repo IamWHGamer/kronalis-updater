@@ -9,7 +9,6 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.GraphicsDevice.WindowTranslucency;
 import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.RenderingHints;
@@ -67,8 +66,8 @@ public final class Janela {
 	private static final Color[] LADRILHOS = { new Color(0x6d45d6), new Color(0x9b3fb8), new Color(0x4b4fc4),
 			new Color(0x7a3a9e) };
 	static final int LARGURA = 1180, ALTURA = 720;
-	/** Codigo de saida: ha mods baixados esperando o jogo fechar. */
-	static final int REINICIAR = 10;
+	/** Codigos de saida: fechar e instalar (botao de jogar); fechar e instalar (fechou no x). */
+	static final int REINICIAR = 10, INSTALAR = 12;
 	/** Codigo de saida: a pessoa fechou a janela, entao o jogo nao deve abrir. */
 	static final int CANCELAR = 11;
 
@@ -99,7 +98,7 @@ public final class Janela {
 	private Runnable fechar = () -> {
 	};
 	/** querJogar: apertou o botao. fechada: a janela chegou a abrir e foi fechada. */
-	private boolean querJogar, fechada;
+	private boolean querJogar, fechada, rodarDepois;
 
 	public static void main(String[] args) throws Exception {
 		System.setProperty("awt.useSystemAAFontSettings", "on");
@@ -129,10 +128,8 @@ public final class Janela {
 				f.setSize(LARGURA, ALTURA);
 				java.awt.Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
 				f.setSize(Math.min(LARGURA, area.width), Math.min(ALTURA, area.height));
-				boolean suave = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
-						.isWindowTranslucencySupported(WindowTranslucency.PERPIXEL_TRANSLUCENT);
-				if (suave) f.setBackground(new Color(0, 0, 0, 0));
-				else f.setShape(new RoundRectangle2D.Double(0, 0, f.getWidth(), f.getHeight(), 22, 22));
+				f.setBackground(FUNDO);
+				f.setShape(new RoundRectangle2D.Double(0, 0, f.getWidth(), f.getHeight(), 44, 44));
 				f.setContentPane(j.raiz);
 				f.setLocationRelativeTo(null);
 				f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
@@ -155,7 +152,8 @@ public final class Janela {
 		fim.await();
 		Janela j = aberta[0];
 		// mods ja baixados sao instalados mesmo fechando no x
-		int saida = j == null ? 0 : j.temPendente() ? REINICIAR : j.fechada && !j.querJogar ? CANCELAR : 0;
+		boolean desistiu = j != null && j.fechada && !j.querJogar;
+		int saida = j == null ? 0 : j.temPendente() ? desistiu ? INSTALAR : REINICIAR : desistiu ? CANCELAR : 0;
 		System.exit(saida);
 	}
 
@@ -260,8 +258,11 @@ public final class Janela {
 		baixo.add(Box.createHorizontalGlue());
 		jogar = botao("JOGAR MINECRAFT", Estilo.CHEIO, 16, 300, 50);
 		jogar.addActionListener(e -> { // abre com o que ja esta instalado
-			querJogar = true;
-			fechar.run();
+			if (!obrigatorias().isEmpty()) {
+				perguntar();
+				return;
+			}
+			abrirJogo();
 		});
 		baixo.add(jogar);
 
@@ -409,12 +410,23 @@ public final class Janela {
 					+ " n\u00e3o instalado(s)  \u2022  " + velho + " para atualizar");
 		boolean baixando = !ocupados.isEmpty();
 		jogar.setEnabled(!baixando);
-		jogar.setText(temPendente() ? "FECHAR E INSTALAR" : "JOGAR MINECRAFT");
+		Map<String, Catalogo.Mod> falta2 = obrigatorias();
+		jogar.setText(falta2.isEmpty() && temPendente() ? "FECHAR E INSTALAR" : "JOGAR MINECRAFT");
+		resumo.setForeground(falta2.isEmpty() ? FRACO : AVISO);
+		if (!falta2.isEmpty() && !baixando) {
+			resumo.setText("Para o jogo abrir, baixe: "
+					+ String.join(" e ", falta2.values().stream().map(Catalogo.Mod::nome).toList()));
+			pronto.setText("\u25cf  Falta baixar");
+			pronto.setForeground(AVISO);
+		}
 		pronto.setText(baixando ? "\u25cf  Baixando..." : "\u25cf  Pronto para jogar");
 		pronto.setForeground(baixando ? AVISO : BOM);
 	}
 
 	private JPanel cartao(Catalogo.Mod m, boolean dependencia, Color ladrilho) throws Exception {
+		Map<String, Catalogo.Mod> exigidas = obrigatorias();
+		boolean exigido = dependencia ? exigidas.containsKey(m.id())
+				: m.dependencias().stream().anyMatch(d -> exigidas.containsKey(d.id()));
 		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
 		c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
 		c.setBorder(BorderFactory.createEmptyBorder(18, 16, 16, 16));
@@ -432,9 +444,10 @@ public final class Janela {
 		c.add(Box.createVerticalStrut(14));
 		por(c, texto(m.nome(), TITULO, 16, TEXTO, 180, 2));
 		c.add(Box.createVerticalStrut(8));
-		por(c, etiqueta(dependencia ? "Depend\u00eancia" : m.obrigatorio() ? "Obrigat\u00f3rio" : "Opcional",
-				dependencia ? new Color(0x4a3a86) : m.obrigatorio() ? new Color(0xf2a0d8) : cor,
-				dependencia ? TEXTO : new Color(0x1a1233)));
+		boolean marca = exigido || m.obrigatorio();
+		por(c, etiqueta(marca ? "Obrigat\u00f3rio" : dependencia ? "Depend\u00eancia" : "Opcional",
+				marca ? new Color(0xf2a0d8) : dependencia ? new Color(0x4a3a86) : cor,
+				!marca && dependencia ? TEXTO : new Color(0x1a1233)));
 		c.add(Box.createVerticalStrut(8));
 		por(c, rotulo(m.categoria().isEmpty() ? " " : m.categoria(), NORMAL, 12, APAGADO));
 		c.add(Box.createVerticalStrut(8));
@@ -458,7 +471,7 @@ public final class Janela {
 		String linha1, linha2;
 		if (estado == Estado.EM_DIA && guardado(m)) {
 			linha1 = "Baixado: " + m.versao();
-			linha2 = "(Entra ao reiniciar)";
+			linha2 = "(Entra ao fechar o jogo)";
 		} else if (estado == Estado.EM_DIA) {
 			linha1 = "Vers\u00e3o instalada: " + m.versao();
 			linha2 = "(Mais recente)";
@@ -486,7 +499,8 @@ public final class Janela {
 			b = botao(guardado(m) ? "\u2713  Baixado" : "\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
 		} else {
 			boolean novo = estado == Estado.FALTA;
-			b = botao(novo ? "BAIXAR" : "ATUALIZAR", novo ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
+			b = botao(exigido && !dependencia ? "BAIXAR O QUE FALTA" : novo ? "BAIXAR" : "ATUALIZAR",
+					exigido ? Estilo.VERMELHO : novo ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
 			b.addActionListener(e -> instalar(m, dependencia));
 		}
 		por(c, b);
@@ -497,6 +511,47 @@ public final class Janela {
 		List<Catalogo.Mod> l = new ArrayList<>();
 		for (Catalogo.Mod d : m.dependencias()) if (um(d, true) != Estado.EM_DIA) l.add(d);
 		return l;
+	}
+
+	/** Dependencias que faltam de mods ja instalados: sem elas o jogo nao abre. */
+	private Map<String, Catalogo.Mod> obrigatorias() {
+		Map<String, Catalogo.Mod> l = new LinkedHashMap<>();
+		for (Catalogo.Mod m : cat.mods) {
+			try {
+				if (Catalogo.instalados(mods, m.id()).isEmpty()) continue;
+				for (Catalogo.Mod d : m.dependencias()) {
+					var tem = Catalogo.instalados(mods, d.id());
+					if (!guardado(d) && (tem.isEmpty() || !tem.get(0).versao().equals(d.versao()))) l.put(d.id(), d);
+				}
+			} catch (IOException e) {
+				System.err.println("[Kronalis Updater] " + e);
+			}
+		}
+		return l;
+	}
+
+	private void abrirJogo() {
+		querJogar = true;
+		fechar.run();
+	}
+
+	/** Clicou em jogar sem as dependencias: fechar o jogo, ou baixar e rodar. */
+	private void perguntar() {
+		JDialog d = dialogo("Faltam depend\u00eancias", "As depend\u00eancias do WaterMedia n\u00e3o est\u00e3o instaladas: "
+				+ String.join(" e ", obrigatorias().values().stream().map(Catalogo.Mod::nome).toList())
+				+ ".\n\nSem elas o jogo n\u00e3o roda.");
+		JButton sair = botao("Fechar o jogo", Estilo.APAGADO, 14, 150, 42);
+		sair.addActionListener(e -> {
+			d.dispose();
+			fechar.run();
+		});
+		JButton ir = botao(pendente == null ? "Baixar e rodar" : "Baixar e fechar", Estilo.VERMELHO, 14, 190, 42);
+		ir.addActionListener(e -> {
+			d.dispose();
+			rodarDepois = true;
+			for (Catalogo.Mod m : obrigatorias().values()) instalar(m, true);
+		});
+		mostrarDialogo(d, sair, ir);
 	}
 
 	/** Primeiro as dependencias que faltam, depois o mod. Um download por vez. */
@@ -525,7 +580,12 @@ public final class Janela {
 				ocupados.remove(m.id());
 				andamentos.remove(m.id());
 				mostrar(naDeps);
-				if (falha != null) aviso("N\u00e3o deu para instalar " + m.nome(), falha);
+				if (falha != null) {
+					rodarDepois = false;
+					aviso("N\u00e3o deu para instalar " + m.nome(), falha);
+				} else if (rodarDepois && ocupados.isEmpty() && obrigatorias().isEmpty()) {
+					abrirJogo();
+				}
 			});
 		});
 	}
@@ -536,6 +596,13 @@ public final class Janela {
 
 	/** Caixa de aviso no mesmo visual da janela. */
 	private void aviso(String titulo, String texto) {
+		JDialog d = dialogo(titulo, texto);
+		JButton ok = botao("Fechar", Estilo.CHEIO, 14, 120, 40);
+		ok.addActionListener(e -> d.dispose());
+		mostrarDialogo(d, ok);
+	}
+
+	private JDialog dialogo(String titulo, String texto) {
 		JDialog d = new JDialog(SwingUtilities.getWindowAncestor(raiz), Dialog.ModalityType.APPLICATION_MODAL);
 		d.setUndecorated(true);
 		Arredondado p = new Arredondado(CARTAO, BORDA, 18, 2);
@@ -557,16 +624,21 @@ public final class Janela {
 		s.getViewport().setOpaque(false);
 		barra(s.getVerticalScrollBar());
 		p.add(s, BorderLayout.CENTER);
-		JButton ok = botao("Fechar", Estilo.CHEIO, 14, 120, 40);
-		ok.addActionListener(e -> d.dispose());
+		d.setContentPane(p);
+		return d;
+	}
+
+	private void mostrarDialogo(JDialog d, JButton... botoes) {
+		JPanel p = (JPanel) d.getContentPane();
 		JPanel baixo = linha();
 		baixo.add(Box.createHorizontalGlue());
-		baixo.add(ok);
+		for (JButton b : botoes) {
+			baixo.add(Box.createHorizontalStrut(10));
+			baixo.add(b);
+		}
 		p.add(baixo, BorderLayout.SOUTH);
-		d.setContentPane(p);
 		d.setSize(460, 280);
-		if (d.getGraphicsConfiguration().getDevice().isWindowTranslucencySupported(WindowTranslucency.PERPIXEL_TRANSLUCENT))
-			d.setBackground(new Color(0, 0, 0, 0));
+		d.setShape(new RoundRectangle2D.Double(0, 0, 460, 280, 36, 36));
 		d.setLocationRelativeTo(raiz);
 		d.setVisible(true);
 	}
@@ -806,7 +878,7 @@ public final class Janela {
 	}
 
 	enum Estilo {
-		CHEIO, CLARO, APAGADO
+		CHEIO, CLARO, APAGADO, VERMELHO
 	}
 
 	private JButton botao(String texto, Estilo estilo, int tamanho, int largura, int altura) {
@@ -815,10 +887,10 @@ public final class Janela {
 			protected void paintComponent(Graphics g0) {
 				Graphics2D g = liso(g0);
 				if (!isEnabled()) g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, 0.4f));
-				g.setColor(estilo == Estilo.CHEIO ? cor : estilo == Estilo.CLARO ? new Color(0xf2a0d8) : new Color(0x2a2150));
+				g.setColor(estilo == Estilo.VERMELHO ? new Color(0xd93a4c) : estilo == Estilo.CHEIO ? cor : estilo == Estilo.CLARO ? new Color(0xf2a0d8) : new Color(0x2a2150));
 				g.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
 				g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-				g.setColor(estilo == Estilo.APAGADO ? new Color(0xd8ceff) : new Color(0x1a1233));
+				g.setColor(estilo == Estilo.VERMELHO ? Color.WHITE : estilo == Estilo.APAGADO ? new Color(0xd8ceff) : new Color(0x1a1233));
 				g.setFont(getFont());
 				var m = g.getFontMetrics();
 				g.drawString(getText(), (getWidth() - m.stringWidth(getText())) / 2,

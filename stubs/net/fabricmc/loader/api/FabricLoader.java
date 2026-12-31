@@ -7,4 +7,6 @@ public interface FabricLoader {
 	}
 
 	java.nio.file.Path getGameDir();
+
+	String[] getLaunchArguments(boolean sanitize);
 }
