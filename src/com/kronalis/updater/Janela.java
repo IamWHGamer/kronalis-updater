@@ -1,0 +1,814 @@
+package com.kronalis.updater;
+
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Cursor;
+import java.awt.Dialog;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GraphicsDevice.WindowTranslucency;
+import java.awt.GraphicsEnvironment;
+import java.awt.Point;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+
+import javax.imageio.ImageIO;
+import com.kronalis.updater.Catalogo.Estado;
+import javax.swing.event.DocumentListener;
+import javax.swing.event.DocumentEvent;
+import javax.swing.JTextField;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.io.IOException;
+import java.awt.Insets;
+import java.awt.GridBagLayout;
+import java.awt.GridBagConstraints;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollBar;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicButtonUI;
+import javax.swing.plaf.basic.BasicScrollBarUI;
+
+/** A janela. Cada mod tem seu botao; JOGAR (ou o x) abre o jogo com o que estiver instalado. */
+public final class Janela {
+	static final Color FUNDO = new Color(0x120e24), CARTAO = new Color(0x1d1739), LINHA = new Color(0x382c66),
+			BORDA = new Color(0x7a55e0), TEXTO = new Color(0xf1edff), FRACO = new Color(0xbeb4e0),
+			APAGADO = new Color(0x948ab8), AVISO = new Color(0xf2a0d8), BOM = new Color(0x9fe8b4);
+	private static final Color[] LADRILHOS = { new Color(0x6d45d6), new Color(0x9b3fb8), new Color(0x4b4fc4),
+			new Color(0x7a3a9e) };
+	static final int LARGURA = 1180, ALTURA = 720;
+	private static final Font TITULO = fonte("titulo.ttf", Font.BOLD), NORMAL = fonte("texto.ttf", Font.PLAIN),
+			FORTE = fonte("forte.ttf", Font.BOLD);
+
+	private final Path mods;
+	private final Catalogo cat;
+	private final Color cor;
+	private final Map<String, Catalogo.Mod> dependencias = new LinkedHashMap<>();
+	private final Map<String, BufferedImage> icones = new HashMap<>();
+	private final Map<String, JButton> andamentos = new HashMap<>();
+	private final Set<String> ocupados = new LinkedHashSet<>();
+	private final ExecutorService fila = Executors.newSingleThreadExecutor();
+	private final JPanel grade = new JPanel(new GridBagLayout());
+	private final JLabel titulo = rotulo("", TITULO, 26, TEXTO), subtitulo = rotulo("", NORMAL, 14, FRACO),
+			resumo = rotulo("", NORMAL, 13, FRACO), pronto = rotulo("", FORTE, 13, BOM);
+	private final JScrollPane rolagem;
+	private final JButton jogar, abaMods, abaDeps;
+	private JTextField busca;
+	private boolean naDeps;
+	final Arredondado raiz = new Arredondado(FUNDO, BORDA, 22, 2);
+	private Runnable fechar = () -> {
+	};
+
+	public static void main(String[] args) throws Exception {
+		System.setProperty("awt.useSystemAAFontSettings", "on");
+		System.setProperty("swing.aatext", "true");
+		Path jogo = Path.of(args.length > 0 ? args[0] : ".");
+		Catalogo cat;
+		try {
+			String url = Catalogo.endereco(jogo);
+			if (url.isEmpty()) return;
+			cat = Catalogo.baixar(url);
+		} catch (Exception e) {
+			System.err.println("[Kronalis Updater] sem a lista agora: " + e);
+			return; // sem internet, o jogo abre normalmente
+		}
+		if (cat.mods.isEmpty()) return;
+		CountDownLatch fim = new CountDownLatch(1);
+		SwingUtilities.invokeAndWait(() -> {
+			try {
+				Janela j = new Janela(jogo.resolve("mods"), cat);
+				JFrame f = new JFrame(cat.titulo);
+				BufferedImage logo = logo(cat);
+				if (logo != null) f.setIconImage(logo);
+				f.setUndecorated(true); // sem a moldura do Windows, para os cantos ficarem redondos
+				f.setSize(LARGURA, ALTURA);
+				java.awt.Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+				f.setSize(Math.min(LARGURA, area.width), Math.min(ALTURA, area.height));
+				boolean suave = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
+						.isWindowTranslucencySupported(WindowTranslucency.PERPIXEL_TRANSLUCENT);
+				if (suave) f.setBackground(new Color(0, 0, 0, 0));
+				else f.setShape(new RoundRectangle2D.Double(0, 0, f.getWidth(), f.getHeight(), 22, 22));
+				f.setContentPane(j.raiz);
+				f.setLocationRelativeTo(null);
+				f.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+				f.addWindowListener(new WindowAdapter() {
+					@Override
+					public void windowClosed(WindowEvent e) {
+						fim.countDown();
+					}
+				});
+				arrastar(j.raiz, f);
+				j.fechar = f::dispose;
+				f.setVisible(true);
+				f.toFront();
+			} catch (Exception e) {
+				System.err.println("[Kronalis Updater] " + e);
+				fim.countDown();
+			}
+		});
+		fim.await();
+		System.exit(0);
+	}
+
+	Janela(Path mods, Catalogo cat) throws Exception {
+		this.mods = mods;
+		this.cat = cat;
+		cor = cor(cat.cor);
+		for (Catalogo.Mod m : cat.mods) for (Catalogo.Mod d : m.dependencias()) dependencias.putIfAbsent(d.id(), d);
+		grade.setOpaque(false);
+		raiz.setLayout(new BorderLayout());
+		raiz.setBorder(BorderFactory.createEmptyBorder(2, 2, 2, 2));
+
+		// topo: nome do programa, titulo, busca, minimizar e fechar
+		JPanel topo = linha();
+		topo.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, LINHA),
+				BorderFactory.createEmptyBorder(14, 26, 14, 16)));
+		BufferedImage logo = logo(cat);
+		topo.add(new JLabel(new ImageIcon(logo != null ? redondo(logo, 44) : letras("K", LADRILHOS[0]))));
+		topo.add(Box.createHorizontalStrut(14));
+		JPanel nomes = coluna();
+		nomes.add(rotulo("Kronalis Updater", TITULO, 19, TEXTO));
+		nomes.add(Box.createVerticalStrut(2));
+		nomes.add(rotulo(cat.canto, NORMAL, 12, APAGADO));
+		topo.add(nomes);
+		topo.add(Box.createHorizontalGlue());
+		topo.add(campoDeBusca());
+		topo.add(Box.createHorizontalStrut(22));
+		JButton menor = link("\u2013", 22, FRACO);
+		menor.setToolTipText("Minimizar");
+		menor.addActionListener(e -> {
+			if (SwingUtilities.getWindowAncestor(raiz) instanceof JFrame f) f.setState(JFrame.ICONIFIED);
+		});
+		topo.add(menor);
+		topo.add(Box.createHorizontalStrut(18));
+		JButton x = link("\u00d7", 24, FRACO);
+		x.setToolTipText("Fechar e jogar");
+		x.addActionListener(e -> {
+			if (ocupados.isEmpty()) fechar.run();
+		});
+		topo.add(x);
+		raiz.add(topo, BorderLayout.NORTH);
+
+		// lado esquerdo
+		JPanel lado = coluna();
+		lado.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, LINHA),
+				BorderFactory.createEmptyBorder(16, 8, 16, 8)));
+		abaMods = aba("Meus Mods", false);
+		abaDeps = aba("Depend\u00eancias", true);
+		lado.add(abaMods);
+		lado.add(Box.createVerticalStrut(6));
+		if (!dependencias.isEmpty()) lado.add(abaDeps);
+		lado.add(Box.createVerticalGlue());
+		pronto.setBorder(BorderFactory.createEmptyBorder(0, 14, 4, 0));
+		pronto.setAlignmentX(Component.LEFT_ALIGNMENT);
+		lado.add(pronto);
+		lado.setPreferredSize(new Dimension(196, 0));
+		raiz.add(lado, BorderLayout.WEST);
+
+		// meio
+		JPanel meio = new JPanel(new BorderLayout(0, 18));
+		meio.setOpaque(false);
+		meio.setBorder(BorderFactory.createEmptyBorder(24, 26, 12, 16));
+		JPanel cabeca = coluna();
+		cabeca.add(titulo);
+		cabeca.add(Box.createVerticalStrut(5));
+		cabeca.add(subtitulo);
+		meio.add(cabeca, BorderLayout.NORTH);
+		JPanel cima = new JPanel(new BorderLayout());
+		cima.setBackground(FUNDO);
+		cima.add(grade, BorderLayout.WEST);
+		JPanel alto = new JPanel(new BorderLayout());
+		alto.setBackground(FUNDO);
+		alto.add(cima, BorderLayout.NORTH);
+		rolagem = new JScrollPane(alto, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+				JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		rolagem.setBorder(null);
+		rolagem.setOpaque(false);
+		rolagem.getViewport().setBackground(FUNDO);
+		barra(rolagem.getVerticalScrollBar());
+		rolagem.getVerticalScrollBar().setUnitIncrement(32);
+		meio.add(rolagem, BorderLayout.CENTER);
+
+		// rodape
+		JPanel baixo = linha();
+		baixo.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, LINHA),
+				BorderFactory.createEmptyBorder(16, 26, 18, 26)));
+		baixo.add(resumo);
+		baixo.add(Box.createHorizontalGlue());
+		jogar = botao("JOGAR MINECRAFT", Estilo.CHEIO, 16, 300, 50);
+		jogar.addActionListener(e -> fechar.run()); // abre com o que ja esta instalado
+		baixo.add(jogar);
+
+		JPanel direita = new JPanel(new BorderLayout());
+		direita.setOpaque(false);
+		direita.add(meio, BorderLayout.CENTER);
+		direita.add(baixo, BorderLayout.SOUTH);
+		raiz.add(direita, BorderLayout.CENTER);
+		mostrar(false);
+	}
+
+	private JComponent campoDeBusca() {
+		Arredondado caixa = new Arredondado(CARTAO, LINHA, 10, 1);
+		caixa.setLayout(new BorderLayout());
+		caixa.setBorder(BorderFactory.createEmptyBorder(0, 14, 0, 14));
+		busca = new JTextField() {
+			@Override
+			protected void paintComponent(Graphics g0) {
+				super.paintComponent(g0);
+				if (!getText().isEmpty()) return;
+				Graphics2D g = liso(g0);
+				g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+				g.setColor(APAGADO);
+				g.setFont(getFont());
+				g.drawString("Buscar mods...", 0, (getHeight() + g.getFontMetrics().getAscent()) / 2 - 2);
+				g.dispose();
+			}
+		};
+		busca.setOpaque(false);
+		busca.setBorder(null);
+		busca.setForeground(TEXTO);
+		busca.setCaretColor(TEXTO);
+		busca.setFont(NORMAL.deriveFont(14f));
+		busca.getDocument().addDocumentListener(new DocumentListener() {
+			public void insertUpdate(DocumentEvent e) {
+				mostrar(naDeps);
+			}
+
+			public void removeUpdate(DocumentEvent e) {
+				mostrar(naDeps);
+			}
+
+			public void changedUpdate(DocumentEvent e) {
+			}
+		});
+		caixa.add(busca);
+		fixar(caixa, 260, 38);
+		return caixa;
+	}
+
+	private JButton aba(String texto, boolean deps) {
+		JButton b = new JButton(texto) {
+			@Override
+			protected void paintComponent(Graphics g0) {
+				Graphics2D g = liso(g0);
+				if (naDeps == deps) {
+					g.setColor(CARTAO);
+					g.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
+					g.setColor(cor);
+					g.fillRoundRect(0, 8, 4, getHeight() - 16, 4, 4);
+				}
+				g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+				g.setColor(naDeps == deps ? TEXTO : FRACO);
+				g.setFont(getFont());
+				g.drawString(getText(), 18, (getHeight() + g.getFontMetrics().getAscent()) / 2 - 2);
+				g.dispose();
+			}
+		};
+		b.setContentAreaFilled(false);
+		b.setBorderPainted(false);
+		b.setFocusPainted(false);
+		b.setFont(FORTE.deriveFont(14f));
+		b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		b.setAlignmentX(Component.LEFT_ALIGNMENT);
+		fixar(b, 180, 42);
+		b.addActionListener(e -> mostrar(deps));
+		return b;
+	}
+
+	/** Refaz os cartoes, o resumo e o rodape. */
+	void mostrar(boolean deps) {
+		naDeps = deps;
+		int posicao = rolagem.getVerticalScrollBar().getValue();
+		String filtro = busca.getText().trim().toLowerCase();
+		List<Catalogo.Mod> todos = deps ? new ArrayList<>(dependencias.values()) : cat.mods;
+		grade.removeAll();
+		int n = 0;
+		for (int i = 0; i < todos.size(); i++) {
+			Catalogo.Mod m = todos.get(i);
+			if (!filtro.isEmpty() && !(m.nome() + " " + m.categoria() + " " + m.descricao()).toLowerCase().contains(filtro))
+				continue;
+			GridBagConstraints c = new GridBagConstraints();
+			c.gridx = n % 4;
+			c.gridy = n / 4;
+			c.insets = new Insets(0, 0, 16, 16);
+			c.anchor = GridBagConstraints.NORTHWEST;
+			try {
+				grade.add(cartao(m, deps, LADRILHOS[i % LADRILHOS.length]), c);
+				n++;
+			} catch (Exception e) {
+				System.err.println("[Kronalis Updater] " + m.nome() + ": " + e);
+			}
+		}
+		titulo.setText(deps ? "Depend\u00eancias" : cat.titulo);
+		subtitulo.setText(deps ? "Instaladas junto com o mod que precisa delas \u2022 " + n + " em exibi\u00e7\u00e3o"
+				: cat.subtitulo + " \u2022 " + n + " em exibi\u00e7\u00e3o");
+		resumir();
+		raiz.revalidate();
+		raiz.repaint();
+		SwingUtilities.invokeLater(() -> rolagem.getVerticalScrollBar().setValue(posicao));
+	}
+
+	/** Estado do mod contando as dependencias: falta alguma, o cartao nao fica em dia. */
+	private Estado estado(Catalogo.Mod m, boolean dependencia) throws IOException {
+		Estado e = Catalogo.estado(mods, m, dependencia);
+		if (e == Estado.EM_DIA)
+			for (Catalogo.Mod d : m.dependencias()) if (Catalogo.estado(mods, d, true) != Estado.EM_DIA) return Estado.VELHO;
+		return e;
+	}
+
+	private void resumir() {
+		int emDia = 0, falta = 0, velho = 0;
+		for (Catalogo.Mod m : cat.mods) {
+			try {
+				switch (estado(m, false)) {
+					case EM_DIA -> emDia++;
+					case FALTA -> falta++;
+					case VELHO -> velho++;
+				}
+			} catch (IOException e) {
+				falta++;
+			}
+		}
+		if (ocupados.isEmpty())
+			resumo.setText(cat.mods.size() + " mods listados  \u2022  " + emDia + " em dia  \u2022  " + falta
+					+ " n\u00e3o instalado(s)  \u2022  " + velho + " para atualizar");
+		boolean baixando = !ocupados.isEmpty();
+		jogar.setEnabled(!baixando);
+		pronto.setText(baixando ? "\u25cf  Baixando..." : "\u25cf  Pronto para jogar");
+		pronto.setForeground(baixando ? AVISO : BOM);
+	}
+
+	private JPanel cartao(Catalogo.Mod m, boolean dependencia, Color ladrilho) throws Exception {
+		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
+		c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+		c.setBorder(BorderFactory.createEmptyBorder(18, 16, 16, 16));
+		fixar(c, 214, 404);
+
+		Estado estado = estado(m, dependencia);
+		List<Catalogo.Instalado> tem = Catalogo.instalados(mods, m.id());
+
+		BufferedImage icone = icones.computeIfAbsent(m.id(), id -> {
+			BufferedImage i = doJar("/icones/" + id + ".png");
+			if (i == null) i = imagem(m.icone());
+			return i == null ? null : redondo(i, 56);
+		});
+		por(c, new JLabel(new ImageIcon(icone != null ? icone : ampliar(letras(m.nome(), ladrilho)))));
+		c.add(Box.createVerticalStrut(14));
+		por(c, texto(m.nome(), TITULO, 16, TEXTO, 180, 2));
+		c.add(Box.createVerticalStrut(8));
+		por(c, etiqueta(dependencia ? "Depend\u00eancia" : m.obrigatorio() ? "Obrigat\u00f3rio" : "Opcional",
+				dependencia ? new Color(0x4a3a86) : m.obrigatorio() ? new Color(0xf2a0d8) : cor,
+				dependencia ? TEXTO : new Color(0x1a1233)));
+		c.add(Box.createVerticalStrut(8));
+		por(c, rotulo(m.categoria().isEmpty() ? " " : m.categoria(), NORMAL, 12, APAGADO));
+		c.add(Box.createVerticalStrut(8));
+		por(c, texto(m.descricao(), NORMAL, 13, FRACO, 182, 5));
+		if (!m.mudancas().isEmpty()) {
+			c.add(Box.createVerticalStrut(6));
+			JButton mud = link("O que mudou", 12, cor);
+			mud.addActionListener(e -> mudancas(m));
+			por(c, mud);
+		}
+		c.add(Box.createVerticalGlue());
+
+		JPanel risco = new JPanel();
+		risco.setBackground(LINHA);
+		risco.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
+		risco.setPreferredSize(new Dimension(182, 1));
+		por(c, risco);
+		c.add(Box.createVerticalStrut(10));
+		long bytes = m.tamanho() + (dependencia ? 0 : faltantes(m).stream().mapToLong(Catalogo.Mod::tamanho).sum());
+		String antes = tem.isEmpty() ? "" : tem.get(0).versao();
+		String linha1, linha2;
+		if (estado == Estado.EM_DIA) {
+			linha1 = "Vers\u00e3o instalada: " + m.versao();
+			linha2 = "(Mais recente)";
+		} else if (estado == Estado.FALTA) {
+			linha1 = "Status: N\u00e3o instalado";
+			linha2 = "(v" + m.versao() + " \u2022 " + tamanho(bytes) + ")";
+		} else if (antes.equals(m.versao())) {
+			boolean soDeps = Catalogo.estado(mods, m, dependencia) == Estado.EM_DIA;
+			linha1 = soDeps ? "Faltam depend\u00eancias" : "Arquivo diferente do publicado";
+			linha2 = "(v" + m.versao() + " \u2022 " + tamanho(soDeps ? bytes - m.tamanho() : bytes) + ")";
+		} else {
+			linha1 = "Vers\u00e3o: " + antes + " \u2192 " + m.versao();
+			linha2 = "(Desatualizado \u2022 " + tamanho(bytes) + ")";
+		}
+		por(c, rotulo(linha1, FORTE, 12, estado == Estado.EM_DIA ? BOM : estado == Estado.FALTA ? TEXTO : AVISO));
+		c.add(Box.createVerticalStrut(3));
+		por(c, rotulo(linha2, NORMAL, 12, APAGADO));
+		c.add(Box.createVerticalStrut(12));
+
+		JButton b;
+		if (ocupados.contains(m.id())) {
+			b = botao("Baixando...", Estilo.APAGADO, 13, 182, 40);
+			andamentos.put(m.id(), b);
+		} else if (estado == Estado.EM_DIA) {
+			b = botao("\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
+		} else {
+			boolean novo = estado == Estado.FALTA;
+			b = botao(novo ? "BAIXAR" : "ATUALIZAR", novo ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
+			b.addActionListener(e -> instalar(m, dependencia));
+		}
+		por(c, b);
+		return c;
+	}
+
+	private List<Catalogo.Mod> faltantes(Catalogo.Mod m) throws IOException {
+		List<Catalogo.Mod> l = new ArrayList<>();
+		for (Catalogo.Mod d : m.dependencias()) if (Catalogo.estado(mods, d, true) != Estado.EM_DIA) l.add(d);
+		return l;
+	}
+
+	/** Primeiro as dependencias que faltam, depois o mod. Um download por vez. */
+	private void instalar(Catalogo.Mod m, boolean dependencia) {
+		if (!ocupados.add(m.id())) return;
+		mostrar(naDeps);
+		fila.submit(() -> {
+			String erro = null;
+			try {
+				List<Catalogo.Mod> itens = new ArrayList<>(faltantes(m));
+				if (Catalogo.estado(mods, m, dependencia) != Estado.EM_DIA) itens.add(m);
+				for (Catalogo.Mod item : itens) {
+					Catalogo.instalar(mods, item, kb -> SwingUtilities.invokeLater(() -> {
+						String feito = tamanho(kb * 1024L);
+						resumo.setText("Baixando " + item.nome() + ": " + feito
+								+ (item.tamanho() > 0 ? " de " + tamanho(item.tamanho()) : ""));
+						JButton b = andamentos.get(m.id());
+						if (b != null && item.tamanho() > 0) b.setText(Math.min(100, kb * 102400L / item.tamanho()) + "%");
+					}));
+				}
+			} catch (Exception e) {
+				erro = e.getMessage();
+			}
+			String falha = erro;
+			SwingUtilities.invokeLater(() -> {
+				ocupados.remove(m.id());
+				andamentos.remove(m.id());
+				mostrar(naDeps);
+				if (falha != null) aviso("N\u00e3o deu para instalar " + m.nome(), falha);
+			});
+		});
+	}
+
+	private void mudancas(Catalogo.Mod m) {
+		aviso(m.nome() + " " + m.versao(), "\u2022 " + String.join("\n\u2022 ", m.mudancas()));
+	}
+
+	/** Caixa de aviso no mesmo visual da janela. */
+	private void aviso(String titulo, String texto) {
+		JDialog d = new JDialog(SwingUtilities.getWindowAncestor(raiz), Dialog.ModalityType.APPLICATION_MODAL);
+		d.setUndecorated(true);
+		Arredondado p = new Arredondado(CARTAO, BORDA, 18, 2);
+		p.setLayout(new BorderLayout(0, 14));
+		p.setBorder(BorderFactory.createEmptyBorder(22, 26, 20, 26));
+		p.add(rotulo(titulo, TITULO, 20, TEXTO), BorderLayout.NORTH);
+		JTextArea t = new JTextArea(texto);
+		t.setEditable(false);
+		t.setFocusable(false);
+		t.setLineWrap(true);
+		t.setWrapStyleWord(true);
+		t.setOpaque(false);
+		t.setForeground(FRACO);
+		t.setFont(NORMAL.deriveFont(14f));
+		JScrollPane s = new JScrollPane(t, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+				JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		s.setBorder(null);
+		s.setOpaque(false);
+		s.getViewport().setOpaque(false);
+		barra(s.getVerticalScrollBar());
+		p.add(s, BorderLayout.CENTER);
+		JButton ok = botao("Fechar", Estilo.CHEIO, 14, 120, 40);
+		ok.addActionListener(e -> d.dispose());
+		JPanel baixo = linha();
+		baixo.add(Box.createHorizontalGlue());
+		baixo.add(ok);
+		p.add(baixo, BorderLayout.SOUTH);
+		d.setContentPane(p);
+		d.setSize(460, 280);
+		if (d.getGraphicsConfiguration().getDevice().isWindowTranslucencySupported(WindowTranslucency.PERPIXEL_TRANSLUCENT))
+			d.setBackground(new Color(0, 0, 0, 0));
+		d.setLocationRelativeTo(raiz);
+		d.setVisible(true);
+	}
+
+	private static String tamanho(long bytes) {
+		return bytes < 1_048_576 ? Math.max(1, bytes / 1024) + " KB"
+				: String.format(java.util.Locale.forLanguageTag("pt-BR"), "%.1f MB", bytes / 1_048_576.0);
+	}
+
+	private static void por(JPanel coluna, JComponent c) {
+		c.setAlignmentX(Component.LEFT_ALIGNMENT);
+		coluna.add(c);
+	}
+
+	/** Texto quebrado em linhas, cortado com reticencias. */
+	private JComponent texto(String t, Font base, int tam, Color cor, int largura, int maximo) {
+		var medida = new JLabel().getFontMetrics(base.deriveFont((float) tam));
+		List<String> linhas = new ArrayList<>();
+		String atual = "";
+		for (String p : t.split("\\s+")) {
+			String teste = atual.isEmpty() ? p : atual + " " + p;
+			if (medida.stringWidth(teste) <= largura || atual.isEmpty()) atual = teste;
+			else {
+				linhas.add(atual);
+				atual = p;
+			}
+		}
+		if (!atual.isEmpty()) linhas.add(atual);
+		if (linhas.size() > maximo) {
+			linhas = new ArrayList<>(linhas.subList(0, maximo));
+			linhas.set(maximo - 1, linhas.get(maximo - 1) + "...");
+		}
+		JPanel p = coluna();
+		for (String l : linhas) por(p, rotulo(l, base, tam, cor));
+		return p;
+	}
+
+	private static JComponent etiqueta(String t, Color fundo, Color frente) {
+		JLabel l = new JLabel(t) {
+			@Override
+			protected void paintComponent(Graphics g0) {
+				Graphics2D g = liso(g0);
+				g.setColor(fundo);
+				g.fillRoundRect(0, 0, getWidth(), getHeight(), getHeight(), getHeight());
+				g.dispose();
+				super.paintComponent(g0);
+			}
+		};
+		l.setFont(FORTE.deriveFont(11f));
+		l.setForeground(frente);
+		l.setBorder(BorderFactory.createEmptyBorder(3, 10, 3, 10));
+		return l;
+	}
+
+	private static BufferedImage ampliar(BufferedImage i) {
+		BufferedImage img = new BufferedImage(56, 56, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = liso(img.createGraphics());
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+		g.drawImage(i, 0, 0, 56, 56, null);
+		g.dispose();
+		return img;
+	}
+
+	/** O logo da lista, ou o que vem dentro do jar. */
+	private static BufferedImage logo(Catalogo cat) {
+		BufferedImage i = imagem(cat.logo);
+		return i != null ? i : doJar("/icones/logo.png");
+	}
+
+	private static BufferedImage doJar(String caminho) {
+		try (InputStream in = Janela.class.getResourceAsStream(caminho)) {
+			return in == null ? null : ImageIO.read(in);
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
+	// ---------------- pecas ----------------
+
+	/** Painel com cantos redondos e borda. */
+	static final class Arredondado extends JPanel {
+		private final Color fundo, borda;
+		private final int raio, traco;
+
+		Arredondado(Color fundo, Color borda, int raio, int traco) {
+			this.fundo = fundo;
+			this.borda = borda;
+			this.raio = raio;
+			this.traco = traco;
+			setOpaque(false);
+		}
+
+		@Override
+		protected void paintComponent(Graphics g0) {
+			Graphics2D g = liso(g0);
+			g.setColor(borda);
+			g.fillRoundRect(0, 0, getWidth(), getHeight(), raio * 2, raio * 2);
+			g.setColor(fundo);
+			g.fillRoundRect(traco, traco, getWidth() - traco * 2, getHeight() - traco * 2, (raio - traco) * 2,
+					(raio - traco) * 2);
+			g.dispose();
+		}
+	}
+
+	private static Graphics2D liso(Graphics g) {
+		Graphics2D g2 = (Graphics2D) g.create();
+		g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+		return g2;
+	}
+
+	private static void arrastar(JComponent alvo, JFrame janela) {
+		MouseAdapter m = new MouseAdapter() {
+			private Point de;
+
+			@Override
+			public void mousePressed(MouseEvent e) {
+				de = e.getPoint();
+			}
+
+			@Override
+			public void mouseDragged(MouseEvent e) {
+				Point p = e.getLocationOnScreen();
+				if (de != null) janela.setLocation(p.x - de.x, p.y - de.y);
+			}
+		};
+		alvo.addMouseListener(m);
+		alvo.addMouseMotionListener(m);
+	}
+
+	private static void barra(JScrollBar b) {
+		b.setUnitIncrement(18);
+		b.setPreferredSize(new Dimension(8, 0));
+		b.setOpaque(false);
+		b.setUI(new BasicScrollBarUI() {
+			private JButton nada() {
+				JButton x = new JButton();
+				x.setPreferredSize(new Dimension(0, 0));
+				return x;
+			}
+
+			@Override
+			protected JButton createDecreaseButton(int o) {
+				return nada();
+			}
+
+			@Override
+			protected JButton createIncreaseButton(int o) {
+				return nada();
+			}
+
+			@Override
+			protected void paintTrack(Graphics g, JComponent c, java.awt.Rectangle r) {
+			}
+
+			@Override
+			protected void paintThumb(Graphics g0, JComponent c, java.awt.Rectangle r) {
+				Graphics2D g = liso(g0);
+				g.setColor(LINHA);
+				g.fillRoundRect(r.x + 2, r.y, r.width - 2, r.height, 6, 6);
+				g.dispose();
+			}
+		});
+	}
+
+	private static Font fonte(String arquivo, int estiloReserva) {
+		try (InputStream in = Janela.class.getResourceAsStream("/fontes/" + arquivo)) {
+			if (in != null) return Font.createFont(Font.TRUETYPE_FONT, in);
+		} catch (Exception ignorado) {
+			// sem a fonte do jar, usa a do sistema
+		}
+		return new Font(Font.SANS_SERIF, estiloReserva, 12);
+	}
+
+	private static BufferedImage imagem(String url) {
+		if (url == null || url.isEmpty()) return null;
+		try {
+			return ImageIO.read(new ByteArrayInputStream(Catalogo.bytes(url)));
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	private static Color cor(String hex) {
+		try {
+			return Color.decode(hex);
+		} catch (NumberFormatException e) {
+			return new Color(0xb9a8ff);
+		}
+	}
+
+	private static BufferedImage redondo(BufferedImage origem, int lado) {
+		BufferedImage img = new BufferedImage(lado, lado, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = liso(img.createGraphics());
+		g.fillRoundRect(0, 0, lado, lado, 16, 16);
+		g.setComposite(java.awt.AlphaComposite.SrcIn);
+		g.drawImage(origem.getScaledInstance(lado, lado, java.awt.Image.SCALE_SMOOTH), 0, 0, null);
+		g.dispose();
+		return img;
+	}
+
+	/** Quadradinho com as iniciais, para mod sem icone. */
+	private static BufferedImage letras(String nome, Color fundo) {
+		BufferedImage img = new BufferedImage(44, 44, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = liso(img.createGraphics());
+		g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+		g.setColor(fundo);
+		g.fillRoundRect(0, 0, 44, 44, 16, 16);
+		g.setColor(TEXTO);
+		g.setFont(FORTE.deriveFont(14f));
+		String curto = nome.replaceFirst("(?i)^kronalis\\s+", "");
+		String t = curto.isEmpty() ? "?" : curto.substring(0, Math.min(2, curto.length())).toUpperCase();
+		g.drawString(t, (44 - g.getFontMetrics().stringWidth(t)) / 2, 27);
+		g.dispose();
+		return img;
+	}
+
+	private static JLabel rotulo(String t, Font base, int tamanho, Color cor) {
+		JLabel l = new JLabel();
+		l.putClientProperty("html.disable", Boolean.TRUE); // texto da internet nunca vira HTML
+		l.setText(t);
+		l.setFont(base.deriveFont((float) tamanho));
+		l.setForeground(cor);
+		return l;
+	}
+
+	private static JButton link(String texto, int tamanho, Color cor) {
+		JButton b = new JButton(texto);
+		b.setUI(new BasicButtonUI());
+		b.setOpaque(false);
+		b.setContentAreaFilled(false);
+		b.setFocusPainted(false);
+		b.setBorder(BorderFactory.createEmptyBorder());
+		b.setFont(NORMAL.deriveFont((float) tamanho));
+		b.setForeground(cor);
+		b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		return b;
+	}
+
+	enum Estilo {
+		CHEIO, CLARO, APAGADO
+	}
+
+	private JButton botao(String texto, Estilo estilo, int tamanho, int largura, int altura) {
+		JButton b = new JButton(texto) {
+			@Override
+			protected void paintComponent(Graphics g0) {
+				Graphics2D g = liso(g0);
+				if (!isEnabled()) g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, 0.4f));
+				g.setColor(estilo == Estilo.CHEIO ? cor : estilo == Estilo.CLARO ? new Color(0xf2a0d8) : new Color(0x2a2150));
+				g.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
+				g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+				g.setColor(estilo == Estilo.APAGADO ? new Color(0xd8ceff) : new Color(0x1a1233));
+				g.setFont(getFont());
+				var m = g.getFontMetrics();
+				g.drawString(getText(), (getWidth() - m.stringWidth(getText())) / 2,
+						(getHeight() - m.getHeight()) / 2 + m.getAscent());
+				g.dispose();
+			}
+		};
+		b.setOpaque(false);
+		b.setContentAreaFilled(false);
+		b.setBorderPainted(false);
+		b.setFocusPainted(false);
+		b.setFont((tamanho >= 16 ? TITULO : FORTE).deriveFont((float) tamanho));
+		if (estilo != Estilo.APAGADO) b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		fixar(b, largura, altura);
+		return b;
+	}
+
+	private static void fixar(JComponent c, int largura, int altura) {
+		Dimension d = new Dimension(largura, altura);
+		if (largura != Integer.MAX_VALUE) {
+			c.setPreferredSize(d);
+			c.setMinimumSize(d);
+		} else {
+			c.setPreferredSize(new Dimension(0, altura));
+		}
+		c.setMaximumSize(d);
+	}
+
+	private static JPanel linha() {
+		JPanel p = new JPanel();
+		p.setOpaque(false);
+		p.setLayout(new BoxLayout(p, BoxLayout.X_AXIS));
+		return p;
+	}
+
+	private static JPanel coluna() {
+		JPanel p = new JPanel();
+		p.setOpaque(false);
+		p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+		return p;
+	}
+}

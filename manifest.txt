@@ -1,0 +1,2 @@
+Premain-Class: com.kronalis.updater.Agente
+Main-Class: com.kronalis.updater.Janela
