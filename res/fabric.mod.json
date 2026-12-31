@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "kronalis_updater",
+  "version": "1.1.0",
+  "name": "Kronalis Updater",
+  "description": "Baixa e atualiza os mods do Kronalis antes de o jogo abrir.",
+  "authors": ["ItsAshiko"],
+  "icon": "assets/kronalis_updater/icon.png",
+  "environment": "client",
+  "entrypoints": {
+    "preLaunch": ["com.kronalis.updater.PreJogo"]
+  },
+  "depends": {
+    "fabricloader": ">=0.15"
+  }
+}

@@ -59,7 +59,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicButtonUI;
 import javax.swing.plaf.basic.BasicScrollBarUI;
 
-/** A janela. Cada mod tem seu botao; JOGAR (ou o x) abre o jogo com o que estiver instalado. */
+/** A janela. Cada mod tem seu botao; JOGAR abre o jogo; o x encerra sem abrir. */
 public final class Janela {
 	static final Color FUNDO = new Color(0x120e24), CARTAO = new Color(0x1d1739), LINHA = new Color(0x382c66),
 			BORDA = new Color(0x7a55e0), TEXTO = new Color(0xf1edff), FRACO = new Color(0xbeb4e0),
@@ -67,10 +67,20 @@ public final class Janela {
 	private static final Color[] LADRILHOS = { new Color(0x6d45d6), new Color(0x9b3fb8), new Color(0x4b4fc4),
 			new Color(0x7a3a9e) };
 	static final int LARGURA = 1180, ALTURA = 720;
+	/** Codigo de saida: ha mods baixados esperando o jogo fechar. */
+	static final int REINICIAR = 10;
+	/** Codigo de saida: a pessoa fechou a janela, entao o jogo nao deve abrir. */
+	static final int CANCELAR = 11;
+
+	static Path pendentes(Path jogo) {
+		return jogo.resolve("kronalis-updater").resolve("pendente");
+	}
 	private static final Font TITULO = fonte("titulo.ttf", Font.BOLD), NORMAL = fonte("texto.ttf", Font.PLAIN),
 			FORTE = fonte("forte.ttf", Font.BOLD);
 
 	private final Path mods;
+	/** null no modo -javaagent: os jars vao direto para mods. */
+	private final Path pendente;
 	private final Catalogo cat;
 	private final Color cor;
 	private final Map<String, Catalogo.Mod> dependencias = new LinkedHashMap<>();
@@ -88,6 +98,8 @@ public final class Janela {
 	final Arredondado raiz = new Arredondado(FUNDO, BORDA, 22, 2);
 	private Runnable fechar = () -> {
 	};
+	/** querJogar: apertou o botao. fechada: a janela chegou a abrir e foi fechada. */
+	private boolean querJogar, fechada;
 
 	public static void main(String[] args) throws Exception {
 		System.setProperty("awt.useSystemAAFontSettings", "on");
@@ -104,9 +116,12 @@ public final class Janela {
 		}
 		if (cat.mods.isEmpty()) return;
 		CountDownLatch fim = new CountDownLatch(1);
+		Janela[] aberta = new Janela[1];
 		SwingUtilities.invokeAndWait(() -> {
 			try {
-				Janela j = new Janela(jogo.resolve("mods"), cat);
+				Janela j = new Janela(jogo.resolve("mods"), cat,
+						args.length > 1 && args[1].equals("--mod") ? pendentes(jogo) : null);
+				aberta[0] = j;
 				JFrame f = new JFrame(cat.titulo);
 				BufferedImage logo = logo(cat);
 				if (logo != null) f.setIconImage(logo);
@@ -124,6 +139,7 @@ public final class Janela {
 				f.addWindowListener(new WindowAdapter() {
 					@Override
 					public void windowClosed(WindowEvent e) {
+						j.fechada = true;
 						fim.countDown();
 					}
 				});
@@ -137,11 +153,28 @@ public final class Janela {
 			}
 		});
 		fim.await();
-		System.exit(0);
+		Janela j = aberta[0];
+		// mods ja baixados sao instalados mesmo fechando no x
+		int saida = j == null ? 0 : j.temPendente() ? REINICIAR : j.fechada && !j.querJogar ? CANCELAR : 0;
+		System.exit(saida);
+	}
+
+	boolean temPendente() {
+		if (pendente == null || !java.nio.file.Files.isDirectory(pendente)) return false;
+		try (var s = java.nio.file.Files.list(pendente)) {
+			return s.anyMatch(p -> p.toString().endsWith(".jar"));
+		} catch (IOException e) {
+			return false;
+		}
 	}
 
 	Janela(Path mods, Catalogo cat) throws Exception {
+		this(mods, cat, null);
+	}
+
+	Janela(Path mods, Catalogo cat, Path pendente) throws Exception {
 		this.mods = mods;
+		this.pendente = pendente;
 		this.cat = cat;
 		cor = cor(cat.cor);
 		for (Catalogo.Mod m : cat.mods) for (Catalogo.Mod d : m.dependencias()) dependencias.putIfAbsent(d.id(), d);
@@ -172,7 +205,7 @@ public final class Janela {
 		topo.add(menor);
 		topo.add(Box.createHorizontalStrut(18));
 		JButton x = link("\u00d7", 24, FRACO);
-		x.setToolTipText("Fechar e jogar");
+		x.setToolTipText("Fechar sem abrir o jogo");
 		x.addActionListener(e -> {
 			if (ocupados.isEmpty()) fechar.run();
 		});
@@ -226,7 +259,10 @@ public final class Janela {
 		baixo.add(resumo);
 		baixo.add(Box.createHorizontalGlue());
 		jogar = botao("JOGAR MINECRAFT", Estilo.CHEIO, 16, 300, 50);
-		jogar.addActionListener(e -> fechar.run()); // abre com o que ja esta instalado
+		jogar.addActionListener(e -> { // abre com o que ja esta instalado
+			querJogar = true;
+			fechar.run();
+		});
 		baixo.add(jogar);
 
 		JPanel direita = new JPanel(new BorderLayout());
@@ -340,10 +376,19 @@ public final class Janela {
 
 	/** Estado do mod contando as dependencias: falta alguma, o cartao nao fica em dia. */
 	private Estado estado(Catalogo.Mod m, boolean dependencia) throws IOException {
-		Estado e = Catalogo.estado(mods, m, dependencia);
+		Estado e = um(m, dependencia);
 		if (e == Estado.EM_DIA)
-			for (Catalogo.Mod d : m.dependencias()) if (Catalogo.estado(mods, d, true) != Estado.EM_DIA) return Estado.VELHO;
+			for (Catalogo.Mod d : m.dependencias()) if (um(d, true) != Estado.EM_DIA) return Estado.VELHO;
 		return e;
+	}
+
+	/** Ja baixado e esperando reiniciar tambem conta como em dia. */
+	private Estado um(Catalogo.Mod m, boolean dependencia) throws IOException {
+		return guardado(m) ? Estado.EM_DIA : Catalogo.estado(mods, m, dependencia);
+	}
+
+	private boolean guardado(Catalogo.Mod m) throws IOException {
+		return pendente != null && Catalogo.estado(pendente, m, true) == Estado.EM_DIA;
 	}
 
 	private void resumir() {
@@ -364,6 +409,7 @@ public final class Janela {
 					+ " n\u00e3o instalado(s)  \u2022  " + velho + " para atualizar");
 		boolean baixando = !ocupados.isEmpty();
 		jogar.setEnabled(!baixando);
+		jogar.setText(temPendente() ? "FECHAR E INSTALAR" : "JOGAR MINECRAFT");
 		pronto.setText(baixando ? "\u25cf  Baixando..." : "\u25cf  Pronto para jogar");
 		pronto.setForeground(baixando ? AVISO : BOM);
 	}
@@ -410,14 +456,17 @@ public final class Janela {
 		long bytes = m.tamanho() + (dependencia ? 0 : faltantes(m).stream().mapToLong(Catalogo.Mod::tamanho).sum());
 		String antes = tem.isEmpty() ? "" : tem.get(0).versao();
 		String linha1, linha2;
-		if (estado == Estado.EM_DIA) {
+		if (estado == Estado.EM_DIA && guardado(m)) {
+			linha1 = "Baixado: " + m.versao();
+			linha2 = "(Entra ao reiniciar)";
+		} else if (estado == Estado.EM_DIA) {
 			linha1 = "Vers\u00e3o instalada: " + m.versao();
 			linha2 = "(Mais recente)";
 		} else if (estado == Estado.FALTA) {
 			linha1 = "Status: N\u00e3o instalado";
 			linha2 = "(v" + m.versao() + " \u2022 " + tamanho(bytes) + ")";
 		} else if (antes.equals(m.versao())) {
-			boolean soDeps = Catalogo.estado(mods, m, dependencia) == Estado.EM_DIA;
+			boolean soDeps = um(m, dependencia) == Estado.EM_DIA;
 			linha1 = soDeps ? "Faltam depend\u00eancias" : "Arquivo diferente do publicado";
 			linha2 = "(v" + m.versao() + " \u2022 " + tamanho(soDeps ? bytes - m.tamanho() : bytes) + ")";
 		} else {
@@ -434,7 +483,7 @@ public final class Janela {
 			b = botao("Baixando...", Estilo.APAGADO, 13, 182, 40);
 			andamentos.put(m.id(), b);
 		} else if (estado == Estado.EM_DIA) {
-			b = botao("\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
+			b = botao(guardado(m) ? "\u2713  Baixado" : "\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
 		} else {
 			boolean novo = estado == Estado.FALTA;
 			b = botao(novo ? "BAIXAR" : "ATUALIZAR", novo ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
@@ -446,7 +495,7 @@ public final class Janela {
 
 	private List<Catalogo.Mod> faltantes(Catalogo.Mod m) throws IOException {
 		List<Catalogo.Mod> l = new ArrayList<>();
-		for (Catalogo.Mod d : m.dependencias()) if (Catalogo.estado(mods, d, true) != Estado.EM_DIA) l.add(d);
+		for (Catalogo.Mod d : m.dependencias()) if (um(d, true) != Estado.EM_DIA) l.add(d);
 		return l;
 	}
 
@@ -458,9 +507,9 @@ public final class Janela {
 			String erro = null;
 			try {
 				List<Catalogo.Mod> itens = new ArrayList<>(faltantes(m));
-				if (Catalogo.estado(mods, m, dependencia) != Estado.EM_DIA) itens.add(m);
+				if (um(m, dependencia) != Estado.EM_DIA) itens.add(m);
 				for (Catalogo.Mod item : itens) {
-					Catalogo.instalar(mods, item, kb -> SwingUtilities.invokeLater(() -> {
+					Catalogo.instalar(pendente == null ? mods : pendente, item, kb -> SwingUtilities.invokeLater(() -> {
 						String feito = tamanho(kb * 1024L);
 						resumo.setText("Baixando " + item.nome() + ": " + feito
 								+ (item.tamanho() > 0 ? " de " + tamanho(item.tamanho()) : ""));

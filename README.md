@@ -5,12 +5,12 @@
 # Kronalis Updater
 
 **Baixe e atualize os mods antes de o jogo abrir.**<br>
-Java agent para Fabric: a janela aparece antes do Minecraft, sem precisar reiniciar.
+Mod Fabric ou Java agent: a janela aparece antes da tela do Minecraft.
 
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.4-3c8527)
 ![loader](https://img.shields.io/badge/loader-Fabric-dbb68a)
 ![Java](https://img.shields.io/badge/Java-21-e76f00)
-![versão](https://img.shields.io/badge/vers%C3%A3o-1.0.0-2b7de9)
+![versão](https://img.shields.io/badge/vers%C3%A3o-1.1.0-2b7de9)
 
 [Recursos](#-features) · [Instalar](#-instalar) · [Compilar](#-compilar)
 
@@ -27,7 +27,9 @@ Java agent para Fabric: a janela aparece antes do Minecraft, sem precisar reinic
 - Sem internet, o jogo abre normalmente.
 
 ## 📦 Instalar
-Guarde o `kronalis-updater.jar` fora da pasta `mods` e acrescente nos argumentos da JVM do launcher:
+**Simples:** coloque o `kronalis-updater.jar` na pasta `mods`. Se algo for baixado, o jogo fecha e basta abrir de novo.
+
+**Sem reiniciar:** acrescente também, nos argumentos da JVM do launcher, o caminho do jar:
 
 ```
 -javaagent:C:\Kronalis\kronalis-updater.jar

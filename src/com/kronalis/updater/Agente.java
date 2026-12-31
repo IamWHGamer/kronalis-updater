@@ -13,22 +13,32 @@ public final class Agente {
 	private Agente() {
 	}
 
+	static final String MARCA = "kronalis.updater.agente";
+
 	public static void premain(String args) {
+		System.setProperty(MARCA, "1");
 		try {
-			File jar = new File(Agente.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-			String java = System.getProperty("java.home") + File.separator + "bin" + File.separator;
-			File javaw = new File(java + "javaw.exe");
-			List<String> cmd = new ArrayList<>();
-			cmd.add(javaw.exists() ? javaw.getPath() : java + "java");
-			cmd.add("-cp");
-			cmd.add(jar.getPath());
-			cmd.add("com.kronalis.updater.Janela");
-			cmd.add(pastaDoJogo(args, System.getProperty("sun.java.command", ""), System.getProperty("user.dir")).toString());
-			new ProcessBuilder(cmd).inheritIO().start().waitFor();
+			Path jogo = pastaDoJogo(args, System.getProperty("sun.java.command", ""), System.getProperty("user.dir"));
+			int saida = new ProcessBuilder(comando("Janela", jogo.toString())).inheritIO().start().waitFor();
+			if (saida == Janela.CANCELAR) System.exit(0);
 		} catch (Throwable e) {
 			// nunca impede o jogo de abrir
 			System.err.println("[Kronalis Updater] " + e);
 		}
+	}
+
+	/** Linha de comando para rodar uma classe deste jar em outro processo. */
+	static List<String> comando(String classe, String... args) throws Exception {
+		File jar = new File(Agente.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+		String java = System.getProperty("java.home") + File.separator + "bin" + File.separator;
+		File javaw = new File(java + "javaw.exe");
+		List<String> cmd = new ArrayList<>();
+		cmd.add(javaw.exists() ? javaw.getPath() : java + "java");
+		cmd.add("-cp");
+		cmd.add(jar.getPath());
+		cmd.add("com.kronalis.updater." + classe);
+		cmd.addAll(List.of(args));
+		return cmd;
 	}
 
 	/** Ordem: argumento do agente, --gameDir do launcher, pasta atual. */

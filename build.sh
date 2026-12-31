@@ -3,8 +3,8 @@
 set -e
 cd "$(dirname "$0")"
 rm -rf build && mkdir build
-javac --release 21 -encoding utf-8 -d build src/com/kronalis/updater/*.java
+javac --release 21 -encoding utf-8 -sourcepath stubs -implicit:none -d build src/com/kronalis/updater/*.java
 cp src/updater.properties build/
-cp -r src/fontes build/
-cp -r src/icones build/
+cp -r src/fontes src/icones build/
+cp -r res/. build/
 jar cfm kronalis-updater.jar manifest.txt -C build .
