@@ -92,9 +92,11 @@ public final class Janela {
 	private final JLabel titulo = rotulo("", TITULO, 26, TEXTO), subtitulo = rotulo("", NORMAL, 14, FRACO),
 			resumo = rotulo("", NORMAL, 13, FRACO), pronto = rotulo("", FORTE, 13, BOM);
 	private final JScrollPane rolagem;
-	private final JButton jogar, abaMods, abaDeps;
+	private final JButton jogar;
+	private static final int MODS = 0, PACOTES = 1, DEPS = 2;
+	private final JPanel novidades = new Arredondado(CARTAO, LINHA, 14, 1);
 	private JTextField busca;
-	private boolean naDeps;
+	private int secao = MODS;
 	final Arredondado raiz = new Arredondado(FUNDO, BORDA, 22, 2);
 	private Runnable fechar = () -> {
 	};
@@ -114,7 +116,7 @@ public final class Janela {
 			System.err.println("[Kronalis Updater] sem a lista agora: " + e);
 			return; // sem internet, o jogo abre normalmente
 		}
-		if (cat.mods.isEmpty() && cat.textura == null) return;
+		if (cat.mods.isEmpty() && cat.textura == null && cat.pacotes.isEmpty()) return;
 		CountDownLatch fim = new CountDownLatch(1);
 		Janela[] aberta = new Janela[1];
 		SwingUtilities.invokeAndWait(() -> {
@@ -215,11 +217,13 @@ public final class Janela {
 		JPanel lado = coluna();
 		lado.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, LINHA),
 				BorderFactory.createEmptyBorder(16, 8, 16, 8)));
-		abaMods = aba("Meus Mods", false);
-		abaDeps = aba("Depend\u00eancias", true);
-		lado.add(abaMods);
+		lado.add(aba("Meus Mods", MODS));
 		lado.add(Box.createVerticalStrut(6));
-		if (!dependencias.isEmpty()) lado.add(abaDeps);
+		if (!cat.pacotes.isEmpty()) {
+			lado.add(aba("Modpacks", PACOTES));
+			lado.add(Box.createVerticalStrut(6));
+		}
+		if (!dependencias.isEmpty()) lado.add(aba("Depend\u00eancias", DEPS));
 		lado.add(Box.createVerticalGlue());
 		pronto.setBorder(BorderFactory.createEmptyBorder(0, 14, 4, 0));
 		pronto.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -252,6 +256,8 @@ public final class Janela {
 		barra(rolagem.getVerticalScrollBar());
 		rolagem.getVerticalScrollBar().setUnitIncrement(32);
 		meio.add(rolagem, BorderLayout.CENTER);
+		montarNovidades();
+		meio.add(novidades, BorderLayout.EAST);
 
 		// rodape
 		JPanel baixo = linha();
@@ -274,7 +280,7 @@ public final class Janela {
 		direita.add(meio, BorderLayout.CENTER);
 		direita.add(baixo, BorderLayout.SOUTH);
 		raiz.add(direita, BorderLayout.CENTER);
-		mostrar(false);
+		mostrar(MODS);
 	}
 
 	private JComponent campoDeBusca() {
@@ -301,11 +307,11 @@ public final class Janela {
 		busca.setFont(NORMAL.deriveFont(14f));
 		busca.getDocument().addDocumentListener(new DocumentListener() {
 			public void insertUpdate(DocumentEvent e) {
-				mostrar(naDeps);
+				mostrar(secao);
 			}
 
 			public void removeUpdate(DocumentEvent e) {
-				mostrar(naDeps);
+				mostrar(secao);
 			}
 
 			public void changedUpdate(DocumentEvent e) {
@@ -316,19 +322,19 @@ public final class Janela {
 		return caixa;
 	}
 
-	private JButton aba(String texto, boolean deps) {
+	private JButton aba(String texto, int esta) {
 		JButton b = new JButton(texto) {
 			@Override
 			protected void paintComponent(Graphics g0) {
 				Graphics2D g = liso(g0);
-				if (naDeps == deps) {
+				if (secao == esta) {
 					g.setColor(CARTAO);
 					g.fillRoundRect(0, 0, getWidth(), getHeight(), 16, 16);
 					g.setColor(cor);
 					g.fillRoundRect(0, 8, 4, getHeight() - 16, 4, 4);
 				}
 				g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-				g.setColor(naDeps == deps ? TEXTO : FRACO);
+				g.setColor(secao == esta ? TEXTO : FRACO);
 				g.setFont(getFont());
 				g.drawString(getText(), 18, (getHeight() + g.getFontMetrics().getAscent()) / 2 - 2);
 				g.dispose();
@@ -341,16 +347,21 @@ public final class Janela {
 		b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 		b.setAlignmentX(Component.LEFT_ALIGNMENT);
 		fixar(b, 180, 42);
-		b.addActionListener(e -> mostrar(deps));
+		b.addActionListener(e -> {
+			rolagem.getVerticalScrollBar().setValue(0);
+			mostrar(esta);
+		});
 		return b;
 	}
 
 	/** Refaz os cartoes, o resumo e o rodape. */
-	void mostrar(boolean deps) {
-		naDeps = deps;
+	void mostrar(int qual) {
+		secao = qual;
+		boolean deps = qual == DEPS;
+		novidades.setVisible(qual == MODS && temNovidades());
 		int posicao = rolagem.getVerticalScrollBar().getValue();
 		String filtro = busca.getText().trim().toLowerCase();
-		List<Catalogo.Mod> todos = deps ? new ArrayList<>(dependencias.values()) : cat.mods;
+		List<Catalogo.Mod> todos = deps ? new ArrayList<>(dependencias.values()) : qual == PACOTES ? List.of() : cat.mods;
 		grade.removeAll();
 		int n = 0;
 		for (int i = 0; i < todos.size(); i++) {
@@ -358,8 +369,9 @@ public final class Janela {
 			if (!filtro.isEmpty() && !(m.nome() + " " + m.categoria() + " " + m.descricao()).toLowerCase().contains(filtro))
 				continue;
 			GridBagConstraints c = new GridBagConstraints();
-			c.gridx = n % 4;
-			c.gridy = n / 4;
+			int colunas = qual == MODS && temNovidades() ? 3 : 4;
+			c.gridx = n % colunas;
+			c.gridy = n / colunas;
 			c.insets = new Insets(0, 0, 16, 16);
 			c.anchor = GridBagConstraints.NORTHWEST;
 			try {
@@ -371,20 +383,173 @@ public final class Janela {
 		}
 		faixa.removeAll();
 		Catalogo.Mod t = cat.textura;
-		if (!deps && t != null && (filtro.isEmpty() || (t.nome() + " textura " + t.descricao()).toLowerCase().contains(filtro))) {
+		if (qual == MODS && t != null && (filtro.isEmpty() || (t.nome() + " textura " + t.descricao()).toLowerCase().contains(filtro))) {
 			try {
 				faixa.add(faixaDaTextura(t));
 			} catch (IOException e) {
 				System.err.println("[Kronalis Updater] textura: " + e);
 			}
 		}
-		titulo.setText(deps ? "Depend\u00eancias" : cat.titulo);
-		subtitulo.setText(deps ? "Instaladas junto com o mod que precisa delas \u2022 " + n + " em exibi\u00e7\u00e3o"
+		if (qual == PACOTES) {
+			for (Catalogo.Pacote p : cat.pacotes) {
+				GridBagConstraints c = new GridBagConstraints();
+				c.gridx = n % 3;
+				c.gridy = n / 3;
+				c.insets = new Insets(0, 0, 16, 16);
+				c.anchor = GridBagConstraints.NORTHWEST;
+				grade.add(cartaoDoPacote(p, filtro), c);
+				n++;
+			}
+		}
+		titulo.setText(qual == PACOTES ? "Modpacks" : deps ? "Depend\u00eancias" : cat.titulo);
+		subtitulo.setText(qual == PACOTES ? "Mods de outras pessoas, separados por uso \u2022 baixe o pacote inteiro ou um por um"
+				: deps ? "Instaladas junto com o mod que precisa delas \u2022 " + n + " em exibi\u00e7\u00e3o"
 				: cat.subtitulo + " \u2022 " + n + " em exibi\u00e7\u00e3o");
 		resumir();
 		raiz.revalidate();
 		raiz.repaint();
 		SwingUtilities.invokeLater(() -> rolagem.getVerticalScrollBar().setValue(posicao));
+	}
+
+	private boolean temNovidades() {
+		return cat.mods.stream().anyMatch(m -> !m.mudancas().isEmpty());
+	}
+
+	/** Coluna da direita: o que mudou em cada um dos meus mods. */
+	private void montarNovidades() {
+		novidades.setLayout(new BorderLayout(0, 10));
+		novidades.setBorder(BorderFactory.createEmptyBorder(16, 16, 14, 8));
+		novidades.add(rotulo("Change Logs", TITULO, 16, TEXTO), BorderLayout.NORTH);
+		JPanel lista = coluna();
+		for (Catalogo.Mod m : cat.mods) {
+			if (m.mudancas().isEmpty()) continue;
+			por(lista, texto(m.nome(), FORTE, 13, TEXTO, 180, 2));
+			por(lista, rotulo("v" + m.versao(), NORMAL, 12, cor));
+			lista.add(Box.createVerticalStrut(5));
+			for (String linha : m.mudancas()) {
+				por(lista, texto("\u2022 " + linha, NORMAL, 12, FRACO, 180, 12));
+				lista.add(Box.createVerticalStrut(3));
+			}
+			lista.add(Box.createVerticalStrut(14));
+		}
+		novidades.add(rolavel(lista), BorderLayout.CENTER);
+		novidades.setPreferredSize(new Dimension(222, 0));
+	}
+
+	private JScrollPane rolavel(JPanel conteudo) {
+		JPanel alto = new JPanel(new BorderLayout());
+		alto.setOpaque(false);
+		alto.add(conteudo, BorderLayout.NORTH);
+		JScrollPane s = new JScrollPane(alto, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		s.setBorder(null);
+		s.setOpaque(false);
+		s.getViewport().setOpaque(false);
+		barra(s.getVerticalScrollBar());
+		return s;
+	}
+
+	/** Ja esta na pasta mods, ou baixado esperando o jogo fechar. */
+	private boolean tem(Catalogo.Mod item) {
+		try {
+			return Catalogo.temArquivo(mods, item) || pendente != null && Catalogo.temArquivo(pendente, item);
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	private JPanel cartaoDoPacote(Catalogo.Pacote p, String filtro) {
+		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
+		c.setLayout(new BorderLayout(0, 12));
+		c.setBorder(BorderFactory.createEmptyBorder(18, 16, 16, 10));
+		fixar(c, 292, 500);
+		boolean ocupado = ocupados.contains("pacote:" + p.id());
+		List<Catalogo.Mod> faltam = p.mods().stream().filter(m -> !tem(m)).toList();
+
+		JPanel cabeca = coluna();
+		por(cabeca, rotulo(p.nome(), TITULO, 18, TEXTO));
+		cabeca.add(Box.createVerticalStrut(8));
+		por(cabeca, etiqueta(p.obrigatorio() ? "Obrigat\u00f3rio" : "Opcional",
+				p.obrigatorio() ? new Color(0xf2a0d8) : cor, new Color(0x1a1233)));
+		cabeca.add(Box.createVerticalStrut(8));
+		por(cabeca, texto(p.descricao(), NORMAL, 13, FRACO, 260, 2));
+		cabeca.add(Box.createVerticalStrut(6));
+		por(cabeca, rotulo(p.mods().size() + " mods \u2022 " + (p.mods().size() - faltam.size()) + " instalado(s)",
+				NORMAL, 12, APAGADO));
+		c.add(cabeca, BorderLayout.NORTH);
+
+		JPanel lista = coluna();
+		for (Catalogo.Mod m : p.mods()) {
+			if (!filtro.isEmpty() && !m.nome().toLowerCase().contains(filtro)) continue;
+			boolean ok = !faltam.contains(m);
+			JPanel linha = linha();
+			JPanel nomes = coluna();
+			JLabel nome = rotulo(m.nome(), FORTE, 12, TEXTO);
+			fixar(nome, 190, 16);
+			nome.setToolTipText(m.nome());
+			por(nomes, nome);
+			por(nomes, rotulo(tamanho(m.tamanho()), NORMAL, 11, APAGADO));
+			linha.add(nomes);
+			linha.add(Box.createHorizontalGlue());
+			if (ok) linha.add(rotulo("\u2713", FORTE, 14, BOM));
+			else {
+				JButton um = link("baixar", 12, cor);
+				um.setEnabled(!ocupado);
+				um.addActionListener(e -> instalarDoPacote(p, List.of(m)));
+				linha.add(um);
+			}
+			linha.add(Box.createHorizontalStrut(8));
+			linha.setBorder(BorderFactory.createEmptyBorder(0, 0, 9, 0));
+			por(lista, linha);
+		}
+		c.add(rolavel(lista), BorderLayout.CENTER);
+
+		JButton b;
+		if (ocupado) {
+			b = botao("Baixando...", Estilo.APAGADO, 13, 260, 40);
+			andamentos.put("pacote:" + p.id(), b);
+		} else if (faltam.isEmpty()) {
+			b = botao("\u2713  Tudo instalado", Estilo.APAGADO, 13, 260, 40);
+		} else {
+			b = botao("BAIXAR " + (faltam.size() == p.mods().size() ? "PACOTE" : "O QUE FALTA") + " \u2022 "
+					+ tamanho(faltam.stream().mapToLong(Catalogo.Mod::tamanho).sum()), Estilo.CHEIO, 13, 260, 40);
+			b.addActionListener(e -> instalarDoPacote(p, faltam));
+		}
+		JPanel pe = coluna();
+		por(pe, b);
+		c.add(pe, BorderLayout.SOUTH);
+		return c;
+	}
+
+	private void instalarDoPacote(Catalogo.Pacote p, List<Catalogo.Mod> itens) {
+		String chave = "pacote:" + p.id();
+		if (!ocupados.add(chave)) return;
+		mostrar(secao);
+		long total = itens.stream().mapToLong(Catalogo.Mod::tamanho).sum();
+		fila.submit(() -> {
+			String erro = null;
+			long[] antes = { 0 };
+			try {
+				for (Catalogo.Mod item : itens) {
+					if (tem(item)) continue; // o mesmo arquivo pode estar em dois pacotes
+					Catalogo.instalarDoPacote(pendente == null ? mods : pendente, item, kb -> SwingUtilities.invokeLater(() -> {
+						resumo.setText("Baixando " + item.nome() + ": " + tamanho(kb * 1024L) + " de " + tamanho(item.tamanho()));
+						JButton b = andamentos.get(chave);
+						if (b != null && total > 0) b.setText(Math.min(100, (antes[0] + kb * 1024L) * 100 / total) + "%");
+					}));
+					long feito = item.tamanho();
+					SwingUtilities.invokeLater(() -> antes[0] += feito);
+				}
+			} catch (Exception e) {
+				erro = e.getMessage();
+			}
+			String falha = erro;
+			SwingUtilities.invokeLater(() -> {
+				ocupados.remove(chave);
+				andamentos.remove(chave);
+				mostrar(secao);
+				if (falha != null) aviso("N\u00e3o deu para baixar o pacote " + p.nome(), falha);
+			});
+		});
 	}
 
 	/** Cartao deitado do pacote de textura, embaixo dos mods. */
@@ -395,7 +560,7 @@ public final class Janela {
 		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
 		c.setLayout(new BoxLayout(c, BoxLayout.X_AXIS));
 		c.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-		fixar(c, 904, 92); // a mesma largura dos quatro cartoes
+		fixar(c, temNovidades() ? 674 : 904, 92); // a mesma largura dos cartoes
 		BufferedImage icone = icones.computeIfAbsent("textura", id -> {
 			BufferedImage i = imagem(t.icone());
 			return i == null ? null : redondo(i, 56);
@@ -426,7 +591,7 @@ public final class Janela {
 				} catch (IOException | RuntimeException erro) {
 					aviso("N\u00e3o deu para ativar a textura", erro.getMessage());
 				}
-				mostrar(naDeps);
+				mostrar(secao);
 			});
 		} else if (estado == Estado.EM_DIA) {
 			b = botao("\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
@@ -440,7 +605,7 @@ public final class Janela {
 
 	private void instalarTextura(Catalogo.Mod t) {
 		if (!ocupados.add("textura")) return;
-		mostrar(naDeps);
+		mostrar(secao);
 		Path jogo = mods.toAbsolutePath().getParent();
 		fila.submit(() -> {
 			String erro = null;
@@ -466,7 +631,7 @@ public final class Janela {
 			SwingUtilities.invokeLater(() -> {
 				ocupados.remove("textura");
 				andamentos.remove("textura");
-				mostrar(naDeps);
+				mostrar(secao);
 				if (falha != null) {
 					rodarDepois = false;
 					aviso("N\u00e3o deu para instalar " + t.nome(), falha);
@@ -657,7 +822,7 @@ public final class Janela {
 	/** Primeiro as dependencias que faltam, depois o mod. Um download por vez. */
 	private void instalar(Catalogo.Mod m, boolean dependencia) {
 		if (!ocupados.add(m.id())) return;
-		mostrar(naDeps);
+		mostrar(secao);
 		fila.submit(() -> {
 			String erro = null;
 			try {
@@ -679,7 +844,7 @@ public final class Janela {
 			SwingUtilities.invokeLater(() -> {
 				ocupados.remove(m.id());
 				andamentos.remove(m.id());
-				mostrar(naDeps);
+				mostrar(secao);
 				if (falha != null) {
 					rodarDepois = false;
 					aviso("N\u00e3o deu para instalar " + m.nome(), falha);

@@ -33,6 +33,12 @@ final class Catalogo {
 	record Instalado(String versao, Path jar) {
 	}
 
+	/** Um modpack: mods de outras pessoas, baixados juntos. O id de cada item e o nome do arquivo. */
+	record Pacote(String id, String nome, String descricao, boolean obrigatorio, List<Mod> mods) {
+	}
+
+	final List<Pacote> pacotes = new ArrayList<>();
+
 	String titulo = "Mods do Kronalis", subtitulo = "Tudo opcional. Marque o que quiser e jogue.", logo = "", cor = "#b9a8ff",
 			canto = "Minecraft 1.21.4 · Fabric";
 	final List<Mod> mods = new ArrayList<>();
@@ -86,6 +92,16 @@ final class Catalogo {
 		c.cor = str(raiz, "cor", c.cor);
 		c.canto = str(raiz, "canto", c.canto);
 		if (raiz.get("textura") instanceof Map<?, ?> t && !str(t, "arquivo", "").isEmpty()) c.textura = mod(t);
+		if (raiz.get("modpacks") instanceof List<?> pl) {
+			for (Object o : pl) {
+				Map<?, ?> m = (Map<?, ?>) o;
+				List<Mod> itens = new ArrayList<>();
+				if (m.get("mods") instanceof List<?> ml)
+					for (Object x : ml) if (!str((Map<?, ?>) x, "arquivo", "").isEmpty()) itens.add(mod((Map<?, ?>) x));
+				c.pacotes.add(new Pacote(str(m, "id", ""), str(m, "nome", ""), str(m, "descricao", ""),
+						Boolean.TRUE.equals(m.get("obrigatorio")), itens));
+			}
+		}
 		if (raiz.get("mods") instanceof List<?> l) {
 			for (Object o : l) {
 				Map<?, ?> m = (Map<?, ?>) o;
@@ -169,6 +185,35 @@ final class Catalogo {
 			return feito.equalsIgnoreCase(sha256);
 		} catch (IOException | java.security.NoSuchAlgorithmException e) {
 			return false;
+		}
+	}
+
+	/** O arquivo exato ja esta na pasta? So calcula o resumo dos jars com o mesmo tamanho. */
+	static boolean temArquivo(Path pasta, Mod m) throws IOException {
+		if (!Files.isDirectory(pasta)) return false;
+		try (DirectoryStream<Path> jars = Files.newDirectoryStream(pasta, "*.jar")) {
+			for (Path jar : jars) {
+				if (m.tamanho() > 0 && Files.size(jar) != m.tamanho()) continue;
+				if (m.sha256().isEmpty() ? jar.getFileName().toString().equals(m.id()) : mesmoArquivo(jar, m.sha256()))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	/** Item de modpack: so depois de baixar se sabe o id, para tirar a outra versao do mesmo mod. */
+	static void instalarDoPacote(Path pastaMods, Mod mod, IntConsumer progresso) throws Exception {
+		Files.createDirectories(pastaMods);
+		String nome = mod.id();
+		if (!nome.matches("[A-Za-z0-9._+-]+\\.jar")) throw new IOException("Nome de arquivo invalido: " + nome);
+		Path temp = pastaMods.resolve(nome + ".baixando");
+		try {
+			receber(mod, temp, progresso);
+			String[] info = ler(temp, chave(temp));
+			if (info.length == 2) for (Instalado velho : instalados(pastaMods, info[0])) Files.delete(velho.jar());
+			Files.move(temp, pastaMods.resolve(nome), StandardCopyOption.REPLACE_EXISTING);
+		} finally {
+			Files.deleteIfExists(temp);
 		}
 	}
 

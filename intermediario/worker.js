@@ -15,6 +15,8 @@ const JANELA = {
 // filtro = trecho do nome do jar, quando a release tem mais de um.
 // Quem tiver o endereco deste Worker consegue baixar os jars listados aqui.
 const MODS = [
+  { repo: 'kronalis-tela', id: 'kronalistela', nome: 'Kronalis Tela', categoria: 'Interface',
+    descricao: 'Tela de início e HUD do Kronalis, leve e personalizável.', mostrar: true },
   { repo: 'kronalis-cpm-menu', id: 'kronalis_cpm_menu', nome: 'Kronalis CPM Menu', categoria: 'Personagem & Animações',
     descricao: 'Menus do CPM com as roupas, animações e opções dos personagens do Kronalis.', mostrar: true },
   { repo: 'kronalis-lighttex', id: 'kronalis_lighttex', nome: 'Kronalis LightTex', categoria: 'Desempenho',
@@ -39,6 +41,17 @@ const MODS = [
 const TEXTURA = { repo: 'kronalis-textura', nome: 'Textura do Kronalis', descricao: 'Pacote de textura do servidor.', mostrar: true };
 // Para marcar um mod como obrigatorio (so muda a etiqueta): obrigatorio: true
 
+// Modpacks: mods de outras pessoas (ou portados). Um repositorio PRIVADO com uma release para cada pacote;
+// os jars vao anexados nela. A tag da release e o "tag" abaixo.
+const PACOTES = {
+  repo: 'kronalis-modpacks',
+  lista: [
+    { tag: 'obrigatorios', nome: 'Obrigatórios', descricao: 'O necessário para entrar no servidor.', obrigatorio: true },
+    { tag: 'opcionais', nome: 'Opcionais', descricao: 'Para a experiência completa.' },
+    { tag: 'gravacao', nome: 'Gravação', descricao: 'Para gravar com o Flashback.' },
+  ],
+};
+
 const API = 'https://api.github.com';
 const guardado = new Map(); // ultima release de cada repo, por 1 minuto
 
@@ -61,6 +74,40 @@ async function ultimaRelease(env, repo) {
   const release = await r.json();
   guardado.set(repo, { quando: Date.now(), release });
   return release;
+}
+
+async function releaseDoPacote(env, tag) {
+  const chave = `${PACOTES.repo}@${tag}`;
+  const g = guardado.get(chave);
+  if (g && Date.now() - g.quando < 60000) return g.release;
+  const r = await fetch(`${API}/repos/${DONO}/${PACOTES.repo}/releases/tags/${tag}`, { headers: cabecalhos(env, 'application/vnd.github+json') });
+  if (r.status === 404) throw new Error('release nao encontrada (ou a chave nao tem acesso a este repositorio)');
+  if (!r.ok) throw new Error(`o GitHub respondeu ${r.status}`);
+  const release = await r.json();
+  guardado.set(chave, { quando: Date.now(), release });
+  return release;
+}
+
+const jarsDe = release => release.assets.filter(a => /^[A-Za-z0-9._+-]+\.jar$/.test(a.name));
+
+async function montarPacotes(env, origem, situacao) {
+  const pacotes = await Promise.all(PACOTES.lista.map(async p => {
+    try {
+      const jars = jarsDe(await releaseDoPacote(env, p.tag));
+      situacao.push(`${PACOTES.repo} (${p.tag}): ok, ${jars.length} jar(s)`);
+      return {
+        id: p.tag, nome: p.nome, descricao: p.descricao, obrigatorio: !!p.obrigatorio,
+        mods: jars.sort((a, b) => a.name.localeCompare(b.name)).map(a => ({
+          id: a.name, nome: a.name.replace(/\.jar$/, ''), tamanho: a.size,
+          arquivo: endereco(origem, PACOTES, a), sha256: sha(a),
+        })),
+      };
+    } catch (e) {
+      situacao.push(`${PACOTES.repo} (${p.tag}): ${e.message}`);
+      return null;
+    }
+  }));
+  return pacotes.filter(p => p && p.mods.length);
 }
 
 function escolherJar(release, mod) {
@@ -146,11 +193,22 @@ async function montarLista(env, origem) {
       situacao.push(`${TEXTURA.repo}: ${e.message}`);
     }
   }
-  return { lista: { ...JANELA, mods: mods.filter(Boolean), textura }, situacao: situacao.filter(Boolean) };
+  const linhas = situacao.filter(Boolean);
+  const modpacks = await montarPacotes(env, origem, linhas);
+  return { lista: { ...JANELA, mods: mods.filter(Boolean), textura, modpacks }, situacao: linhas };
 }
 
 // So entrega arquivos da ultima release de um mod listado.
 async function baixar(env, repo, id) {
+  if (repo === PACOTES.repo) {
+    for (const p of PACOTES.lista) {
+      let release;
+      try { release = await releaseDoPacote(env, p.tag); } catch { continue; }
+      const jar = jarsDe(release).find(a => String(a.id) === id);
+      if (jar) return entregar(env, repo, jar);
+    }
+    return new Response('nao encontrado', { status: 404 });
+  }
   const textura = TEXTURA.mostrar && repo === TEXTURA.repo;
   const mod = textura ? TEXTURA : MODS.find(m => m.repo === repo && m.mostrar);
   if (!mod) return new Response('nao encontrado', { status: 404 });
@@ -159,6 +217,10 @@ async function baixar(env, repo, id) {
     ...release.assets.filter(a => a.name === 'icone.png')];
   const asset = permitidos.find(a => String(a.id) === id);
   if (!asset) return new Response('nao encontrado', { status: 404 });
+  return entregar(env, repo, asset);
+}
+
+async function entregar(env, repo, asset) {
   // o GitHub devolve um link temporario; a chave nao pode ir junto para ele
   let r = await fetch(`${API}/repos/${DONO}/${repo}/releases/assets/${asset.id}`, {
     headers: cabecalhos(env, 'application/octet-stream'),
