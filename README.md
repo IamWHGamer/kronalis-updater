@@ -10,7 +10,7 @@ Mod Fabric ou Java agent: a janela aparece antes da tela do Minecraft.
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.21.4-3c8527)
 ![loader](https://img.shields.io/badge/loader-Fabric-dbb68a)
 ![Java](https://img.shields.io/badge/Java-21-e76f00)
-![versão](https://img.shields.io/badge/vers%C3%A3o-1.3.0-2b7de9)
+![versão](https://img.shields.io/badge/vers%C3%A3o-1.5.0-2b7de9)
 
 [Recursos](#-features) · [Instalar](#-instalar) · [Compilar](#-compilar)
 
@@ -19,7 +19,7 @@ Mod Fabric ou Java agent: a janela aparece antes da tela do Minecraft.
 </div>
 
 ## ✨ Features
-- Card do pacote de textura: baixa o zip da release `kronalis-textura`, substitui o antigo e já o ativa antes do jogo carregar.
+- Caixa do pacote de textura sempre à vista, acima de "Pronto para jogar": baixa o zip da release `kronalis-textura`, substitui o antigo e já o ativa antes do jogo carregar.
 - Cartões com ícone, versão instalada e botão **Baixar** ou **Atualizar**.
 - Instala junto as dependências que faltarem.
 - Confere o arquivo baixado (SHA-256) antes de trocar o jar antigo.

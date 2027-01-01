@@ -65,7 +65,13 @@ public final class Janela {
 			APAGADO = new Color(0x948ab8), AVISO = new Color(0xf2a0d8), BOM = new Color(0x9fe8b4);
 	private static final Color[] LADRILHOS = { new Color(0x6d45d6), new Color(0x9b3fb8), new Color(0x4b4fc4),
 			new Color(0x7a3a9e) };
-	static final int LARGURA = 1180, ALTURA = 840;
+	static final int LARGURA = 1180;
+	/** Cartao de mod: largura, altura normal e a menor altura (em telas baixas), e o vao entre eles. */
+	private static final int CARTAO_L = 222, CARTAO_A = 182, CARTAO_MIN = 152, VAO = 12;
+	/** A janela cresce ate esta quantidade de fileiras (9 mods); passou disso, aparece a rolagem. */
+	private static final int COLUNAS = 3, FILEIRAS = 3;
+	/** Tudo que nao e cartao na altura da janela: topo, titulo e rodape. */
+	private static final int MOLDURA = 276;
 	/** Codigos de saida: fechar e instalar (botao de jogar); fechar e instalar (fechou no x). */
 	static final int REINICIAR = 10, INSTALAR = 12;
 	/** Codigo de saida: a pessoa fechou a janela, entao o jogo nao deve abrir. */
@@ -88,7 +94,14 @@ public final class Janela {
 	private final Set<String> ocupados = new LinkedHashSet<>();
 	private final ExecutorService fila = Executors.newSingleThreadExecutor();
 	private final JPanel grade = new JPanel(new GridBagLayout());
-	private final JPanel faixa = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0));
+	/** pacote de textura, na barra da esquerda: aparece em todas as abas */
+	private final JPanel textura = new JPanel(new BorderLayout()) {
+		@Override
+		public Dimension getMaximumSize() { // nao estica para ocupar a barra
+			return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+		}
+	};
+	private int alturaCartao = CARTAO_A;
 	private final JLabel titulo = rotulo("", TITULO, 26, TEXTO), subtitulo = rotulo("", NORMAL, 14, FRACO),
 			resumo = rotulo("", NORMAL, 13, FRACO), pronto = rotulo("", FORTE, 13, BOM);
 	private final JScrollPane rolagem;
@@ -128,9 +141,8 @@ public final class Janela {
 				BufferedImage logo = logo(cat);
 				if (logo != null) f.setIconImage(logo);
 				f.setUndecorated(true); // sem a moldura do Windows, para os cantos ficarem redondos
-				f.setSize(LARGURA, ALTURA);
 				java.awt.Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-				f.setSize(Math.min(LARGURA, area.width), Math.min(ALTURA, area.height));
+				f.setSize(Math.min(LARGURA, area.width), j.ajustar(area.height));
 				f.setBackground(FUNDO);
 				f.setShape(new RoundRectangle2D.Double(0, 0, f.getWidth(), f.getHeight(), 44, 44));
 				f.setContentPane(j.raiz);
@@ -158,6 +170,15 @@ public final class Janela {
 		boolean desistiu = j != null && j.fechada && !j.querJogar;
 		int saida = j == null ? 0 : j.temPendente() ? desistiu ? INSTALAR : REINICIAR : desistiu ? CANCELAR : 0;
 		System.exit(saida);
+	}
+
+	/** Altura da janela para a quantidade de mods; em tela baixa os cartoes encolhem antes de precisar rolar. */
+	int ajustar(int tela) {
+		int fileiras = Math.max(2, Math.min(FILEIRAS, (cat.mods.size() + COLUNAS - 1) / COLUNAS));
+		int cabe = (tela - MOLDURA - VAO * (fileiras - 1)) / fileiras;
+		alturaCartao = Math.max(CARTAO_MIN, Math.min(CARTAO_A, cabe));
+		mostrar(secao);
+		return Math.min(tela, MOLDURA + alturaCartao * fileiras + VAO * (fileiras - 1));
 	}
 
 	boolean temPendente() {
@@ -227,6 +248,10 @@ public final class Janela {
 		lado.add(Box.createVerticalGlue());
 		pronto.setBorder(BorderFactory.createEmptyBorder(0, 14, 4, 0));
 		pronto.setAlignmentX(Component.LEFT_ALIGNMENT);
+		textura.setOpaque(false);
+		textura.setAlignmentX(Component.LEFT_ALIGNMENT);
+		lado.add(textura);
+		lado.add(Box.createVerticalStrut(14));
 		lado.add(pronto);
 		lado.setPreferredSize(new Dimension(196, 0));
 		raiz.add(lado, BorderLayout.WEST);
@@ -243,8 +268,6 @@ public final class Janela {
 		JPanel cima = new JPanel(new BorderLayout());
 		cima.setBackground(FUNDO);
 		cima.add(grade, BorderLayout.WEST);
-		faixa.setOpaque(false);
-		cima.add(faixa, BorderLayout.SOUTH);
 		JPanel alto = new JPanel(new BorderLayout());
 		alto.setBackground(FUNDO);
 		alto.add(cima, BorderLayout.NORTH);
@@ -369,10 +392,10 @@ public final class Janela {
 			if (!filtro.isEmpty() && !(m.nome() + " " + m.categoria() + " " + m.descricao()).toLowerCase().contains(filtro))
 				continue;
 			GridBagConstraints c = new GridBagConstraints();
-			int colunas = qual == MODS && temNovidades() ? 3 : 4;
+			int colunas = qual == MODS && temNovidades() ? COLUNAS : 4;
 			c.gridx = n % colunas;
 			c.gridy = n / colunas;
-			c.insets = new Insets(0, 0, 16, 16);
+			c.insets = new Insets(c.gridy == 0 ? 0 : VAO, c.gridx == 0 ? 0 : VAO, 0, 0);
 			c.anchor = GridBagConstraints.NORTHWEST;
 			try {
 				grade.add(cartao(m, deps, LADRILHOS[i % LADRILHOS.length]), c);
@@ -381,11 +404,10 @@ public final class Janela {
 				System.err.println("[Kronalis Updater] " + m.nome() + ": " + e);
 			}
 		}
-		faixa.removeAll();
-		Catalogo.Mod t = cat.textura;
-		if (qual == MODS && t != null && (filtro.isEmpty() || (t.nome() + " textura " + t.descricao()).toLowerCase().contains(filtro))) {
+		textura.removeAll();
+		if (cat.textura != null) {
 			try {
-				faixa.add(faixaDaTextura(t));
+				textura.add(caixaDaTextura(cat.textura));
 			} catch (IOException e) {
 				System.err.println("[Kronalis Updater] textura: " + e);
 			}
@@ -395,7 +417,7 @@ public final class Janela {
 				GridBagConstraints c = new GridBagConstraints();
 				c.gridx = n % 3;
 				c.gridy = n / 3;
-				c.insets = new Insets(0, 0, 16, 16);
+				c.insets = new Insets(c.gridy == 0 ? 0 : 16, c.gridx == 0 ? 0 : 16, 0, 0);
 				c.anchor = GridBagConstraints.NORTHWEST;
 				grade.add(cartaoDoPacote(p, filtro), c);
 				n++;
@@ -461,7 +483,9 @@ public final class Janela {
 		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
 		c.setLayout(new BorderLayout(0, 12));
 		c.setBorder(BorderFactory.createEmptyBorder(18, 16, 16, 10));
-		fixar(c, 292, 500);
+		// a lista de dentro rola sozinha, entao o cartao nunca passa da janela
+		int livre = rolagem.getViewport().getHeight();
+		fixar(c, 292, livre > 200 ? Math.min(500, livre) : 500);
 		boolean ocupado = ocupados.contains("pacote:" + p.id());
 		List<Catalogo.Mod> faltam = p.mods().stream().filter(m -> !tem(m)).toList();
 
@@ -552,39 +576,39 @@ public final class Janela {
 		});
 	}
 
-	/** Cartao deitado do pacote de textura, embaixo dos mods. */
-	private JPanel faixaDaTextura(Catalogo.Mod t) throws IOException {
+	/** Pacote de textura na barra da esquerda, sempre a vista. A borda acende quando falta fazer algo. */
+	private JPanel caixaDaTextura(Catalogo.Mod t) throws IOException {
 		Path jogo = mods.toAbsolutePath().getParent();
 		Estado estado = Textura.estado(jogo, t);
-		boolean desligada = estado == Estado.EM_DIA && !Textura.ativa(jogo);
-		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
-		c.setLayout(new BoxLayout(c, BoxLayout.X_AXIS));
-		c.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-		fixar(c, temNovidades() ? 674 : 904, 92); // a mesma largura dos cartoes
+		boolean desligada = estado == Estado.EM_DIA && !Textura.ativa(jogo), certo = estado == Estado.EM_DIA && !desligada;
+		JPanel c = new Arredondado(CARTAO, certo ? LINHA : AVISO, 14, 1);
+		c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
+		c.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+		c.setToolTipText(t.descricao());
 		BufferedImage icone = icones.computeIfAbsent("textura", id -> {
 			BufferedImage i = imagem(t.icone());
-			return i == null ? null : redondo(i, 56);
+			return i == null ? null : redondo(i, 40);
 		});
-		c.add(new JLabel(new ImageIcon(icone != null ? icone : ampliar(letras(t.nome(), LADRILHOS[1])))));
-		c.add(Box.createHorizontalStrut(16));
-		JPanel meio = coluna();
-		por(meio, rotulo(t.nome(), TITULO, 16, TEXTO));
-		meio.add(Box.createVerticalStrut(4));
-		por(meio, rotulo(t.descricao(), NORMAL, 13, FRACO));
-		meio.add(Box.createVerticalStrut(4));
-		String situacao = desligada ? "Baixada, mas desligada no jogo"
-				: estado == Estado.EM_DIA ? "Vers\u00e3o " + t.versao() + " em uso"
-				: estado == Estado.FALTA ? "N\u00e3o instalada \u2022 v" + t.versao() + " \u2022 " + tamanho(t.tamanho())
-				: "Atualiza\u00e7\u00e3o: v" + t.versao() + " \u2022 " + tamanho(t.tamanho());
-		por(meio, rotulo(situacao, FORTE, 12, estado == Estado.EM_DIA && !desligada ? BOM : estado == Estado.FALTA ? TEXTO : AVISO));
-		c.add(meio);
-		c.add(Box.createHorizontalGlue());
+		JPanel cabeca = linha();
+		cabeca.add(new JLabel(new ImageIcon(icone != null ? icone : ampliar(letras(t.nome(), LADRILHOS[1]), 40))));
+		cabeca.add(Box.createHorizontalStrut(10));
+		cabeca.add(texto(t.nome(), TITULO, 14, TEXTO, 104, 2));
+		por(c, cabeca);
+		c.add(Box.createVerticalStrut(10));
+		String linha1 = desligada ? "Desligada no jogo" : certo ? "Vers\u00e3o " + t.versao() + " em uso"
+				: estado == Estado.FALTA ? "N\u00e3o instalada" : "Tem vers\u00e3o nova";
+		por(c, texto(linha1, FORTE, 12, certo ? BOM : AVISO, 154, 2));
+		if (!certo && !desligada) {
+			c.add(Box.createVerticalStrut(2));
+			por(c, texto("v" + t.versao() + " \u2022 " + tamanho(t.tamanho()), NORMAL, 12, APAGADO, 154, 2));
+		}
+		c.add(Box.createVerticalStrut(10));
 		JButton b;
 		if (ocupados.contains("textura")) {
-			b = botao("Baixando...", Estilo.APAGADO, 13, 182, 40);
+			b = botao("Baixando...", Estilo.APAGADO, 12, 154, 32);
 			andamentos.put("textura", b);
 		} else if (desligada) {
-			b = botao("ATIVAR", Estilo.CLARO, 14, 182, 40);
+			b = botao("ATIVAR", Estilo.CLARO, 13, 154, 32);
 			b.addActionListener(e -> {
 				try {
 					Textura.ativar(jogo);
@@ -593,13 +617,13 @@ public final class Janela {
 				}
 				mostrar(secao);
 			});
-		} else if (estado == Estado.EM_DIA) {
-			b = botao("\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
+		} else if (certo) {
+			b = botao("\u2713  Tudo em dia", Estilo.APAGADO, 12, 154, 32);
 		} else {
-			b = botao(estado == Estado.FALTA ? "BAIXAR" : "ATUALIZAR", estado == Estado.FALTA ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
+			b = botao(estado == Estado.FALTA ? "BAIXAR" : "ATUALIZAR", estado == Estado.FALTA ? Estilo.CHEIO : Estilo.CLARO, 13, 154, 32);
 			b.addActionListener(e -> instalarTextura(t));
 		}
-		c.add(b);
+		por(c, b);
 		return c;
 	}
 
@@ -683,6 +707,7 @@ public final class Janela {
 					+ String.join(" e ", falta2.values().stream().map(Catalogo.Mod::nome).toList()));
 			pronto.setText("\u25cf  Falta baixar");
 			pronto.setForeground(AVISO);
+			return;
 		}
 		pronto.setText(baixando ? "\u25cf  Baixando..." : "\u25cf  Pronto para jogar");
 		pronto.setForeground(baixando ? AVISO : BOM);
@@ -694,8 +719,10 @@ public final class Janela {
 				: m.dependencias().stream().anyMatch(d -> exigidas.containsKey(d.id()));
 		JPanel c = new Arredondado(CARTAO, LINHA, 14, 1);
 		c.setLayout(new BoxLayout(c, BoxLayout.Y_AXIS));
-		c.setBorder(BorderFactory.createEmptyBorder(18, 16, 16, 16));
-		fixar(c, 214, 404);
+		c.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
+		fixar(c, CARTAO_L, alturaCartao);
+		int largura = CARTAO_L - 28;
+		boolean baixo = alturaCartao < 168; // tela baixa: descricao numa linha so
 
 		Estado estado = estado(m, dependencia);
 		List<Catalogo.Instalado> tem = Catalogo.instalados(mods, m.id());
@@ -703,69 +730,73 @@ public final class Janela {
 		BufferedImage icone = icones.computeIfAbsent(m.id(), id -> {
 			BufferedImage i = doJar("/icones/" + id + ".png");
 			if (i == null) i = imagem(m.icone());
-			return i == null ? null : redondo(i, 56);
+			return i == null ? null : redondo(i, 42);
 		});
-		por(c, new JLabel(new ImageIcon(icone != null ? icone : ampliar(letras(m.nome(), ladrilho)))));
-		c.add(Box.createVerticalStrut(14));
-		por(c, texto(m.nome(), TITULO, 16, TEXTO, 180, 2));
-		c.add(Box.createVerticalStrut(8));
+		JPanel cabeca = linha();
+		cabeca.add(new JLabel(new ImageIcon(icone != null ? icone : ampliar(letras(m.nome(), ladrilho), 42))));
+		cabeca.add(Box.createHorizontalStrut(10));
+		JPanel nomes = coluna();
+		JLabel nome = rotulo(m.nome(), TITULO, 15, TEXTO);
+		for (float f = 14.5f; f >= 12 && nome.getPreferredSize().width > largura - 52; f -= 0.5f) nome.setFont(TITULO.deriveFont(f));
+		fixar(nome, largura - 52, 19);
+		nome.setToolTipText(m.nome());
+		por(nomes, nome);
+		nomes.add(Box.createVerticalStrut(3));
 		boolean marca = exigido || m.obrigatorio();
-		por(c, etiqueta(marca ? "Obrigat\u00f3rio" : dependencia ? "Depend\u00eancia" : "Opcional",
+		por(nomes, etiqueta(marca ? "Obrigat\u00f3rio" : dependencia ? "Depend\u00eancia" : "Opcional",
 				marca ? new Color(0xf2a0d8) : dependencia ? new Color(0x4a3a86) : cor,
 				!marca && dependencia ? TEXTO : new Color(0x1a1233)));
-		c.add(Box.createVerticalStrut(8));
-		por(c, rotulo(m.categoria().isEmpty() ? " " : m.categoria(), NORMAL, 12, APAGADO));
-		c.add(Box.createVerticalStrut(8));
-		por(c, texto(m.descricao(), NORMAL, 13, FRACO, 182, 5));
+		cabeca.add(nomes);
+		por(c, cabeca);
+		c.add(Box.createVerticalStrut(baixo ? 5 : 8));
+		JPanel tipo = linha();
+		JLabel categoria = rotulo(m.categoria().isEmpty() ? " " : m.categoria(), NORMAL, 12, APAGADO);
+		fixar(categoria, largura - (m.mudancas().isEmpty() ? 0 : 82), 15); // comprida demais, termina em ...
+		categoria.setToolTipText(m.categoria());
+		tipo.add(categoria);
+		tipo.add(Box.createHorizontalGlue());
 		if (!m.mudancas().isEmpty()) {
-			c.add(Box.createVerticalStrut(6));
 			JButton mud = link("O que mudou", 12, cor);
 			mud.addActionListener(e -> mudancas(m));
-			por(c, mud);
+			tipo.add(mud);
 		}
+		por(c, tipo);
+		c.add(Box.createVerticalStrut(3));
+		JComponent descricao = texto(m.descricao(), NORMAL, 12, FRACO, largura, baixo ? 1 : 2);
+		dica(descricao, m.descricao());
+		por(c, descricao);
 		c.add(Box.createVerticalGlue());
-
-		JPanel risco = new JPanel();
-		risco.setBackground(LINHA);
-		risco.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
-		risco.setPreferredSize(new Dimension(182, 1));
-		por(c, risco);
-		c.add(Box.createVerticalStrut(10));
 		long bytes = m.tamanho() + (dependencia ? 0 : faltantes(m).stream().mapToLong(Catalogo.Mod::tamanho).sum());
 		String antes = tem.isEmpty() ? "" : tem.get(0).versao();
-		String linha1, linha2;
+		String situacao;
 		if (estado == Estado.EM_DIA && guardado(m)) {
-			linha1 = "Baixado: " + m.versao();
-			linha2 = "(Entra ao fechar o jogo)";
+			situacao = "Baixado: " + m.versao() + " \u2022 entra ao fechar";
 		} else if (estado == Estado.EM_DIA) {
-			linha1 = "Vers\u00e3o instalada: " + m.versao();
-			linha2 = "(Mais recente)";
+			situacao = "Vers\u00e3o instalada: " + m.versao();
 		} else if (estado == Estado.FALTA) {
-			linha1 = "Status: N\u00e3o instalado";
-			linha2 = "(v" + m.versao() + " \u2022 " + tamanho(bytes) + ")";
+			situacao = "N\u00e3o instalado \u2022 " + tamanho(bytes);
 		} else if (antes.equals(m.versao())) {
 			boolean soDeps = um(m, dependencia) == Estado.EM_DIA;
-			linha1 = soDeps ? "Faltam depend\u00eancias" : "Arquivo diferente do publicado";
-			linha2 = "(v" + m.versao() + " \u2022 " + tamanho(soDeps ? bytes - m.tamanho() : bytes) + ")";
+			situacao = (soDeps ? "Faltam depend\u00eancias" : "Arquivo diferente") + " \u2022 " + tamanho(soDeps ? bytes - m.tamanho() : bytes);
 		} else {
-			linha1 = "Vers\u00e3o: " + antes + " \u2192 " + m.versao();
-			linha2 = "(Desatualizado \u2022 " + tamanho(bytes) + ")";
+			situacao = antes + " \u2192 " + m.versao() + " \u2022 " + tamanho(bytes);
 		}
-		por(c, rotulo(linha1, FORTE, 12, estado == Estado.EM_DIA ? BOM : estado == Estado.FALTA ? TEXTO : AVISO));
-		c.add(Box.createVerticalStrut(3));
-		por(c, rotulo(linha2, NORMAL, 12, APAGADO));
-		c.add(Box.createVerticalStrut(12));
+		JLabel s = rotulo(situacao, FORTE, 12, estado == Estado.EM_DIA ? BOM : estado == Estado.FALTA ? TEXTO : AVISO);
+		fixar(s, largura, 16);
+		s.setToolTipText(situacao);
+		por(c, s);
+		c.add(Box.createVerticalStrut(baixo ? 5 : 7));
 
 		JButton b;
 		if (ocupados.contains(m.id())) {
-			b = botao("Baixando...", Estilo.APAGADO, 13, 182, 40);
+			b = botao("Baixando...", Estilo.APAGADO, 12, largura, 30);
 			andamentos.put(m.id(), b);
 		} else if (estado == Estado.EM_DIA) {
-			b = botao(guardado(m) ? "\u2713  Baixado" : "\u2713  Tudo em dia", Estilo.APAGADO, 13, 182, 40);
+			b = botao(guardado(m) ? "\u2713  Baixado" : "\u2713  Tudo em dia", Estilo.APAGADO, 12, largura, 30);
 		} else {
 			boolean novo = estado == Estado.FALTA;
 			b = botao(exigido && !dependencia ? "BAIXAR O QUE FALTA" : novo ? "BAIXAR" : "ATUALIZAR",
-					exigido ? Estilo.VERMELHO : novo ? Estilo.CHEIO : Estilo.CLARO, 14, 182, 40);
+					exigido ? Estilo.VERMELHO : novo ? Estilo.CHEIO : Estilo.CLARO, 13, largura, 30);
 			b.addActionListener(e -> instalar(m, dependencia));
 		}
 		por(c, b);
@@ -958,11 +989,16 @@ public final class Janela {
 		return l;
 	}
 
-	private static BufferedImage ampliar(BufferedImage i) {
-		BufferedImage img = new BufferedImage(56, 56, BufferedImage.TYPE_INT_ARGB);
+	private static void dica(JComponent c, String t) {
+		c.setToolTipText(t);
+		for (Component f : c.getComponents()) if (f instanceof JComponent j) j.setToolTipText(t);
+	}
+
+	private static BufferedImage ampliar(BufferedImage i, int lado) {
+		BufferedImage img = new BufferedImage(lado, lado, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = liso(img.createGraphics());
 		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-		g.drawImage(i, 0, 0, 56, 56, null);
+		g.drawImage(i, 0, 0, lado, lado, null);
 		g.dispose();
 		return img;
 	}
